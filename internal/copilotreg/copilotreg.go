@@ -8,6 +8,7 @@
 package copilotreg
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,8 +22,30 @@ const maxHops = 8
 
 // Proc is one row of the process table.
 type Proc struct {
-	PPID int
-	Name string // the executable's name, without its directory
+	PPID  int
+	Name  string // ps comm without its directory: the executable's name on macOS, the main thread's on Linux
+	Argv0 string // argv[0] without its directory, "" until read (Linux only)
+}
+
+// copilot tells whether the process is Copilot CLI, by the name tmux shows for it: the
+// executable's name on macOS, argv[0] on Linux. On Linux, Copilot CLI renames its main thread
+// (ps comm says MainThread), so the executable's name alone misses it there.
+func (p Proc) copilot() bool { return p.Name == "copilot" || p.Argv0 == "copilot" }
+
+// argv0 is readArgv0; tests replace it.
+var argv0 = readArgv0
+
+// readArgv0 reads a process's argv[0] from /proc, without its directory; "" where there is no
+// /proc (macOS).
+func readArgv0(pid int) string {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	if i := bytes.IndexByte(data, 0); i >= 0 {
+		data = data[:i]
+	}
+	return filepath.Base(string(data))
 }
 
 // Home is Copilot CLI's directory: $COPILOT_HOME, else ~/.copilot.
@@ -74,13 +97,16 @@ func ProcTable() (map[int]Proc, error) {
 // new locks are ambiguous and the process is left out.
 func Held(home string, procs map[int]Proc) map[int]string {
 	live := map[int]bool{}
-	for pid, p := range procs {
-		if p.Name == "copilot" {
-			live[pid] = true
+	isLive := func(pid int) bool {
+		if v, done := live[pid]; done {
+			return v
 		}
-	}
-	if len(live) == 0 {
-		return nil
+		p, ok := procs[pid]
+		if ok && !p.copilot() && p.Argv0 == "" {
+			p.Argv0 = argv0(pid) // only for the pids that hold a lock, not for every process
+		}
+		live[pid] = ok && p.copilot()
+		return live[pid]
 	}
 	locks, _ := filepath.Glob(filepath.Join(home, "session-state", "*", "inuse.*.lock"))
 	type lock struct {
@@ -91,7 +117,7 @@ func Held(home string, procs map[int]Proc) map[int]string {
 	newest := map[int]lock{}
 	for _, path := range locks {
 		pid, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "inuse."), ".lock"))
-		if err != nil || !live[pid] {
+		if err != nil || !isLive(pid) {
 			continue
 		}
 		fi, err := os.Stat(path)

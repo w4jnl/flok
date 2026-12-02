@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -40,19 +41,41 @@ func TestHeld(t *testing.T) {
 	writeLock(t, home, "s-dead", 999, now)  // no such process
 	writeLock(t, home, "s-tie-a", 400, now)
 	writeLock(t, home, "s-tie-b", 400, now)
+	writeLock(t, home, "s-linux", 500, now)  // Linux: ps comm is the renamed main thread
+	writeLock(t, home, "s-proc", 600, now)   // ... and argv[0] is read from /proc
+	writeLock(t, home, "s-thread", 700, now) // a MainThread that is no copilot
+	read := map[int]string{}
+	argv0 = func(pid int) string { read[pid] = "read"; return map[int]string{600: "copilot", 700: "node"}[pid] }
+	t.Cleanup(func() { argv0 = readArgv0 })
 	procs := map[int]Proc{
 		100: {PPID: 10, Name: "copilot"},
 		200: {PPID: 20, Name: "copilot"},
 		300: {PPID: 30, Name: "zsh"},
 		400: {PPID: 40, Name: "copilot"},
+		500: {PPID: 50, Name: "MainThread", Argv0: "copilot"},
+		600: {PPID: 60, Name: "MainThread"},
+		700: {PPID: 70, Name: "MainThread"},
+		800: {PPID: 80, Name: "bash"}, // holds no lock: its argv[0] is never read
 	}
 	got := Held(home, procs)
-	want := map[int]string{100: "s-live", 200: "s-current"}
+	want := map[int]string{100: "s-live", 200: "s-current", 500: "s-linux", 600: "s-proc"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Held = %v, want %v", got, want)
 	}
+	if _, ok := read[800]; ok || len(read) != 3 { // 300, 600, 700: the lock holders ps does not name copilot
+		t.Fatalf("argv[0] must be read only for lock holders that ps does not name copilot: %v", read)
+	}
 	if got := Held(home, map[int]Proc{300: {Name: "zsh"}}); len(got) != 0 {
 		t.Fatalf("no running copilot must hold nothing: %v", got)
+	}
+}
+
+func TestArgv0(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("argv[0] is read from /proc, which only Linux has")
+	}
+	if got, want := readArgv0(os.Getpid()), filepath.Base(os.Args[0]); got != want {
+		t.Fatalf("readArgv0(self) = %q, want %q", got, want)
 	}
 }
 
