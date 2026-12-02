@@ -4,7 +4,7 @@ User-facing changes per release, newest first. `scripts/release.sh` refuses to t
 that has no section here and uses the section as the GitHub release notes, so every release
 updates this file first. Dates are the tag dates.
 
-## Unreleased
+## 0.14.2 (2026-12-02)
 
 - **A tmux-resurrect save keeps Copilot CLI sessions that were not prompted yet.** Copilot CLI
   sends its first hook only with the first prompt, so a session that was resumed (after a
