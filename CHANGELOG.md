@@ -4,6 +4,13 @@ User-facing changes per release, newest first. `scripts/release.sh` refuses to t
 that has no section here and uses the section as the GitHub release notes, so every release
 updates this file first. Dates are the tag dates.
 
+## Unreleased
+
+- **The Copilot CLI fix of 0.14.2 now works on Linux too.** There, Copilot CLI renames its main
+  thread, so the process table calls it `MainThread`, and 0.14.2 took every Copilot CLI session
+  lock for a stale one. flok now also reads the name the process was started under, as tmux
+  does, and a save on Linux keeps those panes as well.
+
 ## 0.14.2 (2026-12-02)
 
 - **A tmux-resurrect save keeps Copilot CLI sessions that were not prompted yet.** Copilot CLI
