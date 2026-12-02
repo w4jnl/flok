@@ -36,6 +36,22 @@ type Inputs struct {
 	// hook record, and it covers panes whose hooks never fired: hooks installed after the
 	// session started, or pointing at a binary that no longer exists.
 	Registry map[string]string
+	// Copilot holds Copilot CLI session IDs by pane ID, from the session lock each running Copilot
+	// CLI process holds (internal/copilotreg). Like Registry it describes the live process and
+	// wins over a hook record, and it covers a session that was resumed and not yet prompted:
+	// Copilot CLI sends sessionStart with the first prompt, so such a pane has no hook record.
+	Copilot map[string]string
+}
+
+// live is the session ID the running agent of kind in the pane reports, or "".
+func (in Inputs) live(kind, paneID string) string {
+	switch kind {
+	case "claude":
+		return in.Registry[paneID]
+	case "copilot":
+		return in.Copilot[paneID]
+	}
+	return ""
 }
 
 // Rewrite updates agent pane commands in path and leaves every other field untouched.
@@ -82,11 +98,11 @@ func Rewrite(path string, in Inputs) (Report, error) {
 		if !ok {
 			continue
 		}
-		kind, recognized := agentKind(pane, in.Hooks[pane.ID], in.Registry[pane.ID], in.Adapters)
+		kind, recognized := agentKind(pane, in.Hooks[pane.ID], in)
 		if !recognized {
 			continue
 		}
-		if id, reason := sessionFor(kind, in.Hooks[pane.ID], in.Registry[pane.ID]); id == "" {
+		if id, reason := sessionFor(kind, in.Hooks[pane.ID], in.live(kind, pane.ID)); id == "" {
 			fields[10] = ":"
 			report.Skipped = append(report.Skipped, Skipped{PaneID: pane.ID, Kind: kind, Reason: reason})
 		} else {
@@ -109,15 +125,17 @@ func paneKey(session string, window, pane int) string {
 	return session + "\x00" + strconv.Itoa(window) + "\x00" + strconv.Itoa(pane)
 }
 
-// agentKind recognizes an agent pane by its current command, by Claude's registry (which also
-// covers a pane whose foreground process is a tool the agent runs) or by a hook record that
-// says a turn is open.
-func agentKind(pane tmux.Pane, rec agent.Agent, registryID string, adapters []agent.Adapter) (string, bool) {
-	if ad := agent.Match(pane.Command, adapters); ad != nil && supported(ad.ID()) {
+// agentKind recognizes an agent pane by its current command, by the session its running agent
+// reports (which also covers a pane whose foreground process is a tool the agent runs) or by a
+// hook record that says a turn is open.
+func agentKind(pane tmux.Pane, rec agent.Agent, in Inputs) (string, bool) {
+	if ad := agent.Match(pane.Command, in.Adapters); ad != nil && supported(ad.ID()) {
 		return ad.ID(), true
 	}
-	if validSessionID(registryID) {
-		return "claude", true
+	for _, kind := range []string{"claude", "copilot"} {
+		if validSessionID(in.live(kind, pane.ID)) {
+			return kind, true
+		}
 	}
 	if rec.HasHooks && (rec.State == agent.Working || rec.State == agent.Blocked || rec.State == agent.Paused) && supported(rec.Kind) {
 		return rec.Kind, true
@@ -125,14 +143,17 @@ func agentKind(pane tmux.Pane, rec agent.Agent, registryID string, adapters []ag
 	return "", false
 }
 
-// sessionFor picks the session ID to resume, or explains why the pane is saved as a shell.
-func sessionFor(kind string, rec agent.Agent, registryID string) (id, reason string) {
-	if kind == "claude" && validSessionID(registryID) {
-		return registryID, ""
+// sessionFor picks the session ID to resume, or explains why the pane is saved as a shell. live
+// is the session the running agent reports (see Inputs.live); it wins over the hook record.
+func sessionFor(kind string, rec agent.Agent, live string) (id, reason string) {
+	if validSessionID(live) {
+		return live, ""
 	}
 	switch {
 	case !rec.HasHooks && kind == "claude":
 		return "", "no hook record and not listed by `claude agents`"
+	case !rec.HasHooks && kind == "copilot":
+		return "", "no hook record and no Copilot CLI session lock"
 	case !rec.HasHooks:
 		return "", "no hook record"
 	case rec.Kind != kind:

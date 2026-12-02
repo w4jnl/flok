@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # M8: `flok resurrect save` rewrites an agent pane's process field in a tmux-resurrect state
-# file: from Claude's registry (`claude agents --json`) first, else from the hook record's
-# session ID; a pane with neither is saved as a shell and resurrect.log says why. Other panes
-# and panes unknown to the inner server are left untouched.
+# file: from Claude's registry (`claude agents --json`) or Copilot CLI's session lock first, else
+# from the hook record's session ID; a pane with neither is saved as a shell and resurrect.log
+# says why. Other panes and panes unknown to the inner server are left untouched.
 . "$(dirname "$0")/lib.sh"
 
 WIN=$(IN display -p -t "$AGENT" '#{window_index}')
@@ -41,6 +41,26 @@ expect "hook session id becomes claude --resume" "	claude	:claude --resume 'hook
 registry '[{"pid":'"$APID"',"kind":"interactive","sessionId":"reg-3333","status":"busy","startedAt":2}]'
 mk_save; "$BIN" resurrect save "$SAVE"
 expect "registry wins over the hook record" "	claude	:claude --resume 'reg-3333'$" "$(agent_line)"
+
+# Copilot CLI sends sessionStart with the first prompt, so a session resumed and not yet
+# prompted has no hook record; the session lock of the running process names it
+go build -C "$R" -o "$FAKE/copilot" ./scripts/e2e/fakeagent
+export COPILOT_HOME=$T/copilot
+IN new-window -d -t Alpha -n copilot -c "$R"
+COP=$(IN display -p -t Alpha:copilot '#{pane_id}')
+IN send-keys -t "$COP" "exec $FAKE/copilot" Enter
+expect_soon "the fake copilot runs in its pane" '^copilot$' IN display -p -t "$COP" '#{pane_current_command}'
+CWIN=$(IN display -p -t "$COP" '#{window_index}')
+CPID=$(IN display -p -t "$COP" '#{pane_pid}')     # exec'd: the pane pid is the copilot's pid
+mk_cop_save() { printf 'pane\tAlpha\t%s\t0\t:-\t%s\tcopilot\t:%s\t1\tcopilot\t:copilot --continue\n' "$CWIN" "$(IN display -p -t "$COP" '#{pane_index}')" "$R" > "$SAVE"; }
+cop_line() { grep -E "^pane	Alpha	$CWIN	" "$SAVE"; }
+mk_cop_save; "$BIN" resurrect save "$SAVE"
+expect "copilot without hook record or session lock is saved as a shell" '	copilot	:$' "$(cop_line)"
+expect "... and resurrect.log says why" "$COP copilot: no hook record and no Copilot CLI session lock" "$(cat "$LOG" 2>/dev/null)"
+mkdir -p "$COPILOT_HOME/session-state/lock-4444" && printf '%s\n' "$CPID" > "$COPILOT_HOME/session-state/lock-4444/inuse.$CPID.lock"
+mkdir -p "$COPILOT_HOME/session-state/dead-5555" && printf '1\n' > "$COPILOT_HOME/session-state/dead-5555/inuse.999999.lock"
+mk_cop_save; "$BIN" resurrect save "$SAVE"
+expect "the session lock becomes copilot --resume" "	copilot	:copilot --resume='lock-4444'$" "$(cop_line)"
 
 # a malformed file is left alone and reported
 printf 'pane\ttoo\tshort\n' > "$SAVE"

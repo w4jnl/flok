@@ -44,7 +44,8 @@ func TestRewriteExactAgentSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Rewritten != 3 || len(report.Skipped) != 1 || report.Skipped[0].PaneID != "%4" || report.Skipped[0].Reason != "no hook record" {
+	if report.Rewritten != 3 || len(report.Skipped) != 1 || report.Skipped[0].PaneID != "%4" ||
+		report.Skipped[0].Reason != "no hook record and no Copilot CLI session lock" {
 		t.Fatalf("report: %+v", report)
 	}
 	got, err := os.ReadFile(path)
@@ -148,6 +149,57 @@ func TestRewritePrefersClaudeRegistryOverHooks(t *testing.T) {
 		"pane\twork\t1\t1\t:*\t3\tTool running\t:/p/c\t0\tgit\t:claude --resume 'reg-c'",
 		"pane\twork\t1\t1\t:*\t4\tCopilot\t:/p/d\t0\tcopilot\t:copilot --resume='copilot-id'",
 		"pane\twork\t1\t1\t:*\t5\tNothing known\t:/p/e\t0\tclaude\t:",
+		"",
+	}, "\n")
+	if string(got) != want {
+		t.Fatalf("rewritten state:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// Copilot CLI sends sessionStart with the first prompt, so a session that was resumed and not
+// yet prompted has no hook record; the session lock of the running process still names it, and
+// it beats a hook record that may be stale. Without a lock the hook record still counts.
+func TestRewritePrefersCopilotSessionLockOverHooks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.txt")
+	input := strings.Join([]string{
+		"pane\twork\t1\t1\t:*\t1\tNot prompted\t:/p/a\t1\tcopilot\t:copilot --continue",
+		"pane\twork\t1\t1\t:*\t2\tStale hook\t:/p/b\t0\tcopilot\t:copilot",
+		"pane\twork\t1\t1\t:*\t3\tHook only\t:/p/c\t0\tcopilot\t:copilot",
+		"pane\twork\t1\t1\t:*\t4\tNothing known\t:/p/d\t0\tcopilot\t:copilot",
+		"pane\twork\t1\t1\t:*\t5\tClaude\t:/p/e\t0\tclaude\t:claude",
+		"",
+	}, "\n")
+	if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snap := tmux.Snapshot{Panes: []tmux.Pane{
+		{ID: "%1", SessionName: "work", WindowIndex: 1, PaneIndex: 1, Command: "copilot"},
+		{ID: "%2", SessionName: "work", WindowIndex: 1, PaneIndex: 2, Command: "copilot"},
+		{ID: "%3", SessionName: "work", WindowIndex: 1, PaneIndex: 3, Command: "copilot"},
+		{ID: "%4", SessionName: "work", WindowIndex: 1, PaneIndex: 4, Command: "copilot"},
+		{ID: "%5", SessionName: "work", WindowIndex: 1, PaneIndex: 5, Command: "claude"},
+	}}
+	hooks := map[string]agent.Agent{
+		"%2": {Kind: "copilot", HasHooks: true, AgentSessionID: "old-id", State: agent.Idle},
+		"%3": {Kind: "copilot", HasHooks: true, AgentSessionID: "hook-c", State: agent.Idle},
+		"%5": {Kind: "claude", HasHooks: true, AgentSessionID: "claude-id", State: agent.Idle},
+	}
+	locks := map[string]string{"%1": "lock-a", "%2": "lock-b", "%5": "ignored-for-claude"}
+	report, err := Rewrite(path, Inputs{Snapshot: snap, Hooks: hooks, Copilot: locks, Adapters: agent.Enabled([]string{"claude", "copilot"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Rewritten != 4 || len(report.Skipped) != 1 || report.Skipped[0].PaneID != "%4" ||
+		report.Skipped[0].Reason != "no hook record and no Copilot CLI session lock" {
+		t.Fatalf("report: %+v", report)
+	}
+	got, _ := os.ReadFile(path)
+	want := strings.Join([]string{
+		"pane\twork\t1\t1\t:*\t1\tNot prompted\t:/p/a\t1\tcopilot\t:copilot --resume='lock-a'",
+		"pane\twork\t1\t1\t:*\t2\tStale hook\t:/p/b\t0\tcopilot\t:copilot --resume='lock-b'",
+		"pane\twork\t1\t1\t:*\t3\tHook only\t:/p/c\t0\tcopilot\t:copilot --resume='hook-c'",
+		"pane\twork\t1\t1\t:*\t4\tNothing known\t:/p/d\t0\tcopilot\t:",
+		"pane\twork\t1\t1\t:*\t5\tClaude\t:/p/e\t0\tclaude\t:claude --resume 'claude-id'",
 		"",
 	}, "\n")
 	if string(got) != want {
