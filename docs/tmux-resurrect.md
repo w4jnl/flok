@@ -28,7 +28,12 @@ tmux-resurrect state file:
   registry of running sessions (`claude agents --json`, matched to the pane by tty), which
   describes the live process, and otherwise from the hook record, so a pane whose hooks never
   fired is still saved exactly.
-- Copilot CLI becomes `copilot --resume=<exact-session-id>`, from its hook record.
+- Copilot CLI becomes `copilot --resume=<exact-session-id>`. The ID comes from the session lock
+  that the running Copilot CLI process keeps (`inuse.<pid>.lock` in
+  `~/.copilot/session-state/<session-id>/`, or below `$COPILOT_HOME`), and otherwise from the
+  hook record. Copilot CLI sends its first hook only with the first prompt, so a session that
+  was resumed and not yet prompted has no hook record, and the lock is what keeps it. The lock
+  is an internal of Copilot CLI: if its layout changes, flok falls back to the hook record.
 - A recognized agent without a usable session ID is deliberately saved with no process, so its
   restored pane remains a shell instead of opening the wrong conversation. `resurrect.log` in
   the state dir says which panes were skipped and why.

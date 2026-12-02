@@ -10,6 +10,7 @@ import (
 	"github.com/w4jnl/flok/internal/agent"
 	"github.com/w4jnl/flok/internal/claudereg"
 	"github.com/w4jnl/flok/internal/config"
+	"github.com/w4jnl/flok/internal/copilotreg"
 	"github.com/w4jnl/flok/internal/resurrect"
 	"github.com/w4jnl/flok/internal/state"
 	"github.com/w4jnl/flok/internal/tmux"
@@ -28,7 +29,8 @@ func runResurrect(cfg config.Config, args []string) int {
 	store := state.New(config.StateDir())
 	adapters := agent.Enabled(cfg.Agents.Enabled)
 	result, err := resurrect.Rewrite(args[1], resurrect.Inputs{
-		Snapshot: snap, Hooks: store.LoadAgents(), Adapters: adapters, Registry: claudeSessions(snap, adapters)})
+		Snapshot: snap, Hooks: store.LoadAgents(), Adapters: adapters,
+		Registry: claudeSessions(snap, adapters), Copilot: copilotSessions(snap, adapters)})
 	if err != nil {
 		return report(err)
 	}
@@ -59,6 +61,30 @@ func claudeSessions(snap tmux.Snapshot, adapters []agent.Adapter) map[string]str
 		if e, ok := byTTY[p.TTY]; ok && e.SessionID != "" {
 			out[p.ID] = e.SessionID
 		}
+	}
+	return out
+}
+
+// copilotSessions maps panes to the session their Copilot CLI process holds open, from the CLI's
+// session locks. It keeps a pane exact when its hooks never fired: Copilot CLI sends sessionStart
+// with the first prompt, so a session that was resumed and not yet prompted has no hook record.
+func copilotSessions(snap tmux.Snapshot, adapters []agent.Adapter) map[string]string {
+	enabled := false
+	for _, ad := range adapters {
+		enabled = enabled || ad.ID() == "copilot"
+	}
+	if !enabled {
+		return nil
+	}
+	panes := map[int]string{}
+	for _, p := range snap.Panes {
+		if p.PID > 0 {
+			panes[p.PID] = p.ID
+		}
+	}
+	out, err := copilotreg.Sessions(copilotreg.Home(), panes)
+	if err != nil {
+		return nil
 	}
 	return out
 }

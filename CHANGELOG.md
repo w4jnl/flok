@@ -4,6 +4,15 @@ User-facing changes per release, newest first. `scripts/release.sh` refuses to t
 that has no section here and uses the section as the GitHub release notes, so every release
 updates this file first. Dates are the tag dates.
 
+## Unreleased
+
+- **A tmux-resurrect save keeps Copilot CLI sessions that were not prompted yet.** Copilot CLI
+  sends its first hook only with the first prompt, so a session that was resumed (after a
+  restore, for example) and not yet given a prompt had no hook record, and the next save stored
+  its pane as a plain shell: the restore after that lost the conversation. `flok resurrect save`
+  now reads the session from the lock that the running Copilot CLI keeps in
+  `~/.copilot/session-state`, and uses the hook record only when there is no lock.
+
 ## 0.14.1 (2026-11-25)
 
 - **A session report names the directory the session started in.** A report that began
