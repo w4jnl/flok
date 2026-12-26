@@ -129,74 +129,17 @@ func Serve(ctx context.Context, d ServeDeps) error {
 		}
 	}
 
+	sv := newServer(d, p, keys, write, enqueue, debugf)
 	hb := d.Heartbeat
 	if hb <= 0 {
 		hb = 5 * time.Second
 	}
 	tick := time.NewTicker(hb)
 	defer tick.Stop()
-	// panes whose screen the local side streams to the phone: captured once a second on the
-	// poller's goroutine (one tmux call), sent when the text changed; lastScreen lives there too
-	captured := map[string]bool{}
-	lastScreen := map[string]string{}
-	// the feed of a captured pane: its transcript's Tail, made from the hook record's path (the
-	// store's), or the note sent instead until a hook names one (looked for every tick). On the
-	// poller's goroutine like lastScreen.
-	type feedSub struct {
-		tail *feed.Tail
-		note string
-	}
-	tails := map[string]*feedSub{}
-	feedFor := func(pane string, records func() map[string]agent.Agent) {
-		sub := tails[pane]
-		if sub == nil {
-			sub = &feedSub{}
-			tails[pane] = sub
-		}
-		if sub.tail == nil {
-			a, hooked := records()[pane]
-			path, note := FeedSource(a, hooked)
-			if path != "" {
-				sub.tail = feed.NewTail(path)
-			} else {
-				if note != sub.note {
-					sub.note = note
-					_ = write(proto.Frame{Type: proto.TypeFeed, Feed: &feed.Feed{Pane: pane, Reset: true, Note: note}})
-				}
-				return
-			}
-		}
-		f, err := sub.tail.Next()
-		if err != nil {
-			debugf("feed %s: %v", pane, err)
-			return
-		}
-		if f != nil {
-			f.Pane = pane
-			_ = write(proto.Frame{Type: proto.TypeFeed, Feed: f})
-		}
-	}
 	capTick := time.NewTicker(time.Second)
 	defer capTick.Stop()
-	// the sessions' records for the flok that claimed them (notes frame): every 2 s the
-	// journals that changed since the claim's cursor and since they were last sent go out
-	notesOn, notesSince, notesSent := false, time.Time{}, map[string]time.Time{}
 	notesTick := time.NewTicker(2 * time.Second)
 	defer notesTick.Stop()
-	sendReports := func() {
-		if !notesOn || d.Store == nil {
-			return
-		}
-		for _, j := range notes.All(d.Store.Dir) {
-			r := j.Record
-			if !r.Updated.After(notesSince) || !r.Updated.After(notesSent[r.Session]) {
-				continue
-			}
-			notesSent[r.Session] = r.Updated
-			rec := r
-			_ = write(proto.Frame{Type: proto.TypeReport, Report: &rec})
-		}
-	}
 	var lastBody []byte
 	var last proto.Snapshot
 	var lastSent time.Time
@@ -222,37 +165,9 @@ func Serve(ctx context.Context, d ServeDeps) error {
 				return err
 			}
 		case <-capTick.C:
-			if len(captured) == 0 {
-				continue
-			}
-			panes := make([]string, 0, len(captured))
-			for pane := range captured {
-				panes = append(panes, pane)
-			}
-			enqueue(func() {
-				for pane, text := range poller.CaptureShown(d.Inner, panes) {
-					if lastScreen[pane] == text {
-						continue
-					}
-					lastScreen[pane] = text
-					_ = write(proto.Frame{Type: proto.TypeScreen, Screen: &proto.Screen{Pane: pane, Text: text}})
-				}
-				if d.Store == nil {
-					return
-				}
-				var recs map[string]agent.Agent // the hook records, read once per tick and only when a pane needs them
-				records := func() map[string]agent.Agent {
-					if recs == nil {
-						recs = d.Store.LoadAgents()
-					}
-					return recs
-				}
-				for _, pane := range panes {
-					feedFor(pane, records)
-				}
-			})
+			sv.captureTick()
 		case <-notesTick.C:
-			sendReports()
+			sv.sendReports()
 		case <-tick.C:
 			// a tmux that is not running (yet) for this user: tell the local side why there is
 			// nothing to show, once per change, and send no heartbeat: it would repeat a view
@@ -271,106 +186,8 @@ func Serve(ctx context.Context, d ServeDeps) error {
 			}
 			lastPollErr = ""
 		case f := <-frames:
-			switch f.Type {
-			case proto.TypePing:
-				if err := write(proto.Frame{Type: proto.TypePong}); err != nil {
-					return err
-				}
-			case proto.TypeSeen:
-				pane := f.Pane
-				if pane != "" {
-					enqueue(func() { p.MarkSeen(pane) })
-				}
-			case proto.TypeVisible:
-				if d.Store != nil {
-					_ = d.Store.SetTerminalFocus(f.On)
-				}
-				if opt := f.Client; tmux.ValidClientOption(opt) {
-					enqueue(func() { p.SetClientOption(opt) })
-				}
-			case proto.TypeNotes: // the local side claims this host's session reports, or lets go
-				if d.Store == nil || f.Name == "" {
-					continue
-				}
-				if !f.On { // the importer lets go: its claim ends with it
-					notesOn = false
-					notes.Release(d.Store.Dir, f.Name)
-					continue
-				}
-				holder, ok := notes.Claim(d.Store.Dir, f.Name, f.Take, time.Now())
-				if err := write(proto.Frame{Type: proto.TypeNotes, Name: holder, On: ok}); err != nil {
-					return err
-				}
-				if ok {
-					notesOn, notesSince, notesSent = true, f.Since, map[string]time.Time{}
-					sendReports()
-				}
-			case proto.TypePrefix: // the local prefix and the mapped keys: this tmux takes them while served
-				if keys != nil {
-					var extra []KeyCommand
-					for _, b := range f.Keys {
-						if b.Key != "" && IsKeyCommand(b.Cmd) {
-							extra = append(extra, KeyCommand{b.Key, b.Cmd})
-						}
-					}
-					keys.SetKeys(f.Key, extra)
-				}
-			case proto.TypeNotify:
-				text := f.Text
-				if text != "" {
-					enqueue(func() { // the status line of the client the local side drives
-						args := []string{"display-message"}
-						if tty := p.Snap().Focus.ClientTTY; tty != "" {
-							args = append(args, "-c", tty)
-						}
-						_, _ = d.Inner.Run(append(args, text)...)
-					})
-				}
-			case proto.TypeAnswer: // the phone types into an agent pane here
-				if f.Answer == nil {
-					continue
-				}
-				a, id := *f.Answer, f.ID
-				if !enqueue(func() {
-					var save answer.Saver
-					if d.Store != nil {
-						save = answer.DirSaver(AttachDir(d.Store.Dir))
-					}
-					err := TypeAnswer(d.Inner, p.Snap(), a, save)
-					ack := proto.Frame{Type: proto.TypeAck, ID: id}
-					if err != nil {
-						ack.Error = err.Error()
-					} else {
-						p.MarkSeen(a.Pane)
-					}
-					_ = write(ack)
-				}) {
-					_ = write(proto.Frame{Type: proto.TypeAck, ID: id, Error: "not sent: this host is busy, try again"})
-				}
-			case proto.TypeCapture:
-				pane := f.Pane
-				if pane == "" {
-					continue
-				}
-				if f.On {
-					captured[pane] = true
-				} else {
-					delete(captured, pane)
-					enqueue(func() { delete(lastScreen, pane); delete(tails, pane) }) // a later subscription gets the screen and a Reset again
-				}
-			case proto.TypeGoto:
-				if f.Goto == nil {
-					continue
-				}
-				g := *f.Goto
-				enqueue(func() {
-					tty := p.Snap().Focus.ClientTTY
-					if err := nav.Go(d.Inner, tty, g.Session, g.Window, g.Pane); err != nil {
-						_ = write(proto.Frame{Type: proto.TypeError, Error: "goto: " + err.Error()})
-					} else if g.Pane != "" {
-						p.MarkSeen(g.Pane)
-					}
-				})
+			if err := sv.handle(f); err != nil {
+				return err
 			}
 		case err := <-inDone:
 			if err == io.EOF {
@@ -385,6 +202,258 @@ func Serve(ctx context.Context, d ServeDeps) error {
 		case <-ctx.Done():
 			return nil
 		}
+	}
+}
+
+// server is what one connection's frame handlers work on. They run on Serve's goroutine; what
+// touches the poller or tmux goes through enqueue to the poller's.
+type server struct {
+	d       ServeDeps
+	p       *poller.Poller
+	keys    *Keys // nil without key bindings
+	write   func(proto.Frame) error
+	enqueue func(func()) bool
+	debugf  func(string, ...any)
+	// panes whose screen the local side streams to the phone: captured once a second on the
+	// poller's goroutine (one tmux call), sent when the text changed; lastScreen lives there too
+	captured   map[string]bool
+	lastScreen map[string]string
+	tails      map[string]*feedSub // on the poller's goroutine like lastScreen
+	// the sessions' records for the flok that claimed them (notes frame): every 2 s the
+	// journals that changed since the claim's cursor and since they were last sent go out
+	notesOn    bool
+	notesSince time.Time
+	notesSent  map[string]time.Time
+}
+
+// feedSub is the feed of a captured pane: its transcript's Tail, made from the hook record's
+// path (the store's), or the note sent instead until a hook names one (looked for every tick).
+type feedSub struct {
+	tail *feed.Tail
+	note string
+}
+
+func newServer(d ServeDeps, p *poller.Poller, keys *Keys, write func(proto.Frame) error, enqueue func(func()) bool, debugf func(string, ...any)) *server {
+	return &server{d: d, p: p, keys: keys, write: write, enqueue: enqueue, debugf: debugf,
+		captured: map[string]bool{}, lastScreen: map[string]string{}, tails: map[string]*feedSub{}, notesSent: map[string]time.Time{}}
+}
+
+// handle runs one frame of the local side; an error is a broken connection.
+func (s *server) handle(f proto.Frame) error {
+	switch f.Type {
+	case proto.TypePing:
+		return s.write(proto.Frame{Type: proto.TypePong})
+	case proto.TypeSeen:
+		if pane := f.Pane; pane != "" {
+			s.enqueue(func() { s.p.MarkSeen(pane) })
+		}
+	case proto.TypeVisible:
+		s.onVisible(f)
+	case proto.TypeNotes:
+		return s.onNotes(f)
+	case proto.TypePrefix:
+		s.onPrefix(f)
+	case proto.TypeNotify:
+		s.onNotify(f)
+	case proto.TypeAnswer:
+		s.onAnswer(f)
+	case proto.TypeCapture:
+		s.onCapture(f)
+	case proto.TypeGoto:
+		s.onGoto(f)
+	}
+	return nil
+}
+
+// onVisible: whether this host's work pane is on screen there, and which client it is.
+func (s *server) onVisible(f proto.Frame) {
+	if s.d.Store != nil {
+		_ = s.d.Store.SetTerminalFocus(f.On)
+	}
+	if opt := f.Client; tmux.ValidClientOption(opt) {
+		s.enqueue(func() { s.p.SetClientOption(opt) })
+	}
+}
+
+// onNotes: the local side claims this host's session reports, or lets go.
+func (s *server) onNotes(f proto.Frame) error {
+	if s.d.Store == nil || f.Name == "" {
+		return nil
+	}
+	if !f.On { // the importer lets go: its claim ends with it
+		s.notesOn = false
+		notes.Release(s.d.Store.Dir, f.Name)
+		return nil
+	}
+	holder, ok := notes.Claim(s.d.Store.Dir, f.Name, f.Take, time.Now())
+	if err := s.write(proto.Frame{Type: proto.TypeNotes, Name: holder, On: ok}); err != nil {
+		return err
+	}
+	if ok {
+		s.notesOn, s.notesSince, s.notesSent = true, f.Since, map[string]time.Time{}
+		s.sendReports()
+	}
+	return nil
+}
+
+// onPrefix: the local prefix and the mapped keys, this tmux takes them while served.
+func (s *server) onPrefix(f proto.Frame) {
+	if s.keys != nil {
+		var extra []KeyCommand
+		for _, b := range f.Keys {
+			if b.Key != "" && IsKeyCommand(b.Cmd) {
+				extra = append(extra, KeyCommand{b.Key, b.Cmd})
+			}
+		}
+		s.keys.SetKeys(f.Key, extra)
+	}
+}
+
+// onNotify flashes a text on the status line of the client the local side drives.
+func (s *server) onNotify(f proto.Frame) {
+	text := f.Text
+	if text != "" {
+		s.enqueue(func() {
+			args := []string{"display-message"}
+			if tty := s.p.Snap().Focus.ClientTTY; tty != "" {
+				args = append(args, "-c", tty)
+			}
+			_, _ = s.d.Inner.Run(append(args, text)...)
+		})
+	}
+}
+
+// onAnswer: the phone types into an agent pane here.
+func (s *server) onAnswer(f proto.Frame) {
+	if f.Answer == nil {
+		return
+	}
+	a, id := *f.Answer, f.ID
+	if !s.enqueue(func() {
+		var save answer.Saver
+		if s.d.Store != nil {
+			save = answer.DirSaver(AttachDir(s.d.Store.Dir))
+		}
+		err := TypeAnswer(s.d.Inner, s.p.Snap(), a, save)
+		ack := proto.Frame{Type: proto.TypeAck, ID: id}
+		if err != nil {
+			ack.Error = err.Error()
+		} else {
+			s.p.MarkSeen(a.Pane)
+		}
+		_ = s.write(ack)
+	}) {
+		_ = s.write(proto.Frame{Type: proto.TypeAck, ID: id, Error: "not sent: this host is busy, try again"})
+	}
+}
+
+// onCapture starts or ends the stream of a pane's screen and feed.
+func (s *server) onCapture(f proto.Frame) {
+	pane := f.Pane
+	if pane == "" {
+		return
+	}
+	if f.On {
+		s.captured[pane] = true
+	} else {
+		delete(s.captured, pane)
+		s.enqueue(func() { delete(s.lastScreen, pane); delete(s.tails, pane) }) // a later subscription gets the screen and a Reset again
+	}
+}
+
+// onGoto moves the client the local side drives.
+func (s *server) onGoto(f proto.Frame) {
+	if f.Goto == nil {
+		return
+	}
+	g := *f.Goto
+	s.enqueue(func() {
+		tty := s.p.Snap().Focus.ClientTTY
+		if err := nav.Go(s.d.Inner, tty, g.Session, g.Window, g.Pane); err != nil {
+			_ = s.write(proto.Frame{Type: proto.TypeError, Error: "goto: " + err.Error()})
+		} else if g.Pane != "" {
+			s.p.MarkSeen(g.Pane)
+		}
+	})
+}
+
+// captureTick sends the watched panes' screens and feeds, what is new in them.
+func (s *server) captureTick() {
+	if len(s.captured) == 0 {
+		return
+	}
+	panes := make([]string, 0, len(s.captured))
+	for pane := range s.captured {
+		panes = append(panes, pane)
+	}
+	s.enqueue(func() {
+		for pane, text := range poller.CaptureShown(s.d.Inner, panes) {
+			if s.lastScreen[pane] == text {
+				continue
+			}
+			s.lastScreen[pane] = text
+			_ = s.write(proto.Frame{Type: proto.TypeScreen, Screen: &proto.Screen{Pane: pane, Text: text}})
+		}
+		if s.d.Store == nil {
+			return
+		}
+		var recs map[string]agent.Agent // the hook records, read once per tick and only when a pane needs them
+		records := func() map[string]agent.Agent {
+			if recs == nil {
+				recs = s.d.Store.LoadAgents()
+			}
+			return recs
+		}
+		for _, pane := range panes {
+			s.feedFor(pane, records)
+		}
+	})
+}
+
+// feedFor sends a watched pane's feed, or the note that stands for it; on the poller's goroutine.
+func (s *server) feedFor(pane string, records func() map[string]agent.Agent) {
+	sub := s.tails[pane]
+	if sub == nil {
+		sub = &feedSub{}
+		s.tails[pane] = sub
+	}
+	if sub.tail == nil {
+		a, hooked := records()[pane]
+		path, note := FeedSource(a, hooked)
+		if path != "" {
+			sub.tail = feed.NewTail(path)
+		} else {
+			if note != sub.note {
+				sub.note = note
+				_ = s.write(proto.Frame{Type: proto.TypeFeed, Feed: &feed.Feed{Pane: pane, Reset: true, Note: note}})
+			}
+			return
+		}
+	}
+	f, err := sub.tail.Next()
+	if err != nil {
+		s.debugf("feed %s: %v", pane, err)
+		return
+	}
+	if f != nil {
+		f.Pane = pane
+		_ = s.write(proto.Frame{Type: proto.TypeFeed, Feed: f})
+	}
+}
+
+// sendReports sends the session records that changed since the last ones.
+func (s *server) sendReports() {
+	if !s.notesOn || s.d.Store == nil {
+		return
+	}
+	for _, j := range notes.All(s.d.Store.Dir) {
+		r := j.Record
+		if !r.Updated.After(s.notesSince) || !r.Updated.After(s.notesSent[r.Session]) {
+			continue
+		}
+		s.notesSent[r.Session] = r.Updated
+		rec := r
+		_ = s.write(proto.Frame{Type: proto.TypeReport, Report: &rec})
 	}
 }
 
