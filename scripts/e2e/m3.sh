@@ -32,19 +32,18 @@ printf '{"hook_event_name":"UserPromptSubmit","session_id":"z"}' | TMUX="$INNER_
 printf '{"hook_event_name":"Stop","session_id":"z"}' | TMUX="$INNER_SOCK,0,0" TMUX_PANE="$AGENT2" "$BIN" hook claude
 wait_for 'done · 1' 3 || true
 "$BIN" jump --client "$CLIENT"
-sleep 0.5
-expect "jump switched to Beta"        '^Beta$'   "$(IN list-clients -F '#{client_session}')"
-expect "jump selected agent2 window"  '^agent2$' "$(IN display -p -t Beta '#{window_name}')"
-wait_for "○ $PROJ2 *$" 3 || true
-expect "jump marks the agent seen"    "○ $PROJ2 *$" "$(capture)"
+expect_soon "jump switched to Beta"        '^Beta$'   IN list-clients -F '#{client_session}'
+expect_soon "jump selected agent2 window"  '^agent2$' IN display -p -t Beta '#{window_name}'
+expect_soon "jump marks the agent seen"    "○ $PROJ2 *$" capture
 expect "agent2 second line: kind · title" 'claude · second' "$(capture)"
 
-"$BIN" next --client "$CLIENT"; sleep 0.4
-expect "next moves to the other agent (Alpha:agent)" '^Alpha agent$' "$(IN display -p -t "$CLIENT" '#{session_name} #{window_name}')"
-"$BIN" next --client "$CLIENT"; sleep 0.4
-expect "next wraps around to agent2" '^Beta agent2$' "$(IN display -p -t "$CLIENT" '#{session_name} #{window_name}')"
-"$BIN" prev --client "$CLIENT"; sleep 0.4
-expect "prev goes back" '^Alpha agent$' "$(IN display -p -t "$CLIENT" '#{session_name} #{window_name}')"
+client_at() { IN display -p -t "$CLIENT" '#{session_name} #{window_name}'; }
+"$BIN" next --client "$CLIENT"
+expect_soon "next moves to the other agent (Alpha:agent)" '^Alpha agent$' client_at
+"$BIN" next --client "$CLIENT"
+expect_soon "next wraps around to agent2" '^Beta agent2$' client_at
+"$BIN" prev --client "$CLIENT"
+expect_soon "prev goes back" '^Alpha agent$' client_at
 "$BIN" goto "$(IN display -p -t Beta '#{session_id}')" --no-focus   # what the sessions menu runs
 expect_soon "goto a session id switches the client to it" '^Beta$' IN display -p -t "$CLIENT" '#{client_session}'
 
@@ -80,37 +79,37 @@ wait_json "$T/state/snapshot.json" "s['focus']['pane_id'] == '$AGENT'" 5 || true
 expect_soon "last agent returns to the previous agent pane, in the other session" "^$AGENT2\$" IN display -p -t "$CLIENT" '#{pane_id}'
 
 # toggle: full -> rail -> full; hide: zoom right pane and back
-"$BIN" toggle; sleep 0.3
-expect "toggle shrinks to rail width" '^6$' "$(OUT display -p -t "$SIDEBAR" '#{pane_width}')"
-wait_for '①' 2 || true
-expect "rail rendered after toggle" '①' "$(capture)"
-expect "rail agent: index + status glyph" '^ *[0-9]+ [○✓●◐◓◑◒]' "$(capture)"
-"$BIN" toggle; sleep 0.3
-expect "toggle restores full width" '^28$' "$(OUT display -p -t "$SIDEBAR" '#{pane_width}')"
-"$BIN" hide; sleep 0.3
-expect "hide zooms the work pane" '^1$' "$(OUT display -p -t "$RIGHT" '#{window_zoomed_flag}')"
-expect "hide writes the hidden marker" '^1$' "$(cat "$T/state/sidebar-hidden")"
-"$BIN" toggle; sleep 0.3
-expect "toggle while hidden unzooms" '^0$' "$(OUT display -p -t "$RIGHT" '#{window_zoomed_flag}')"
-expect "un-hide clears the hidden marker" '^0$' "$(cat "$T/state/sidebar-hidden")"
+"$BIN" toggle
+expect_soon "toggle shrinks to rail width" '^6$' OUT display -p -t "$SIDEBAR" '#{pane_width}'
+expect_soon "rail rendered after toggle" '①' capture
+expect_soon "rail agent: index + status glyph" '^ *[0-9]+ [○✓●◐◓◑◒]' capture
+"$BIN" toggle
+expect_soon "toggle restores full width" '^28$' OUT display -p -t "$SIDEBAR" '#{pane_width}'
+"$BIN" hide
+expect_soon "hide zooms the work pane" '^1$' OUT display -p -t "$RIGHT" '#{window_zoomed_flag}'
+expect_soon "hide writes the hidden marker" '^1$' cat "$T/state/sidebar-hidden"
+"$BIN" toggle
+expect_soon "toggle while hidden unzooms" '^0$' OUT display -p -t "$RIGHT" '#{window_zoomed_flag}'
+expect_soon "un-hide clears the hidden marker" '^0$' cat "$T/state/sidebar-hidden"
 "$BIN" hide; "$BIN" hide; sleep 0.3
 expect "hide twice shows again" '^0$' "$(OUT display -p -t "$RIGHT" '#{window_zoomed_flag}')"
 
 # focus toggles; prefix chords typed while the sidebar has focus are replayed into the work pane
-"$BIN" focus; sleep 0.3
-expect "focus selects the sidebar pane"        "^$SIDEBAR\$" "$(OUT display -p -t flok '#{pane_id}')"
-"$BIN" focus; sleep 0.3
-expect "focus again returns to the work pane"  "^$RIGHT\$"   "$(OUT display -p -t flok '#{pane_id}')"
+"$BIN" focus
+expect_soon "focus selects the sidebar pane"        "^$SIDEBAR\$" OUT display -p -t flok '#{pane_id}'
+"$BIN" focus
+expect_soon "focus again returns to the work pane"  "^$RIGHT\$"   OUT display -p -t flok '#{pane_id}'
 "$BIN" focus; sleep 0.3
 sess=$(IN list-clients -F '#{client_session}' | head -1)
-before=$(IN list-windows -t "$sess" | wc -l | tr -d ' ')
-OUT send-keys -t "$SIDEBAR" C-b; sleep 0.3; OUT send-keys -t "$SIDEBAR" c; sleep 0.8   # the isolated inner uses the default prefix C-b
-expect "prefix chord from the sidebar reaches the inner (new window)" "^$((before+1))\$" "$(IN list-windows -t "$sess" | wc -l | tr -d ' ')"
-expect "chord hands keyboard focus to the work pane" "^$RIGHT\$" "$(OUT display -p -t flok '#{pane_id}')"
+windows() { IN list-windows -t "$sess" | wc -l | tr -d ' '; }
+before=$(windows)
+OUT send-keys -t "$SIDEBAR" C-b; sleep 0.3; OUT send-keys -t "$SIDEBAR" c   # the isolated inner uses the default prefix C-b
+expect_soon "prefix chord from the sidebar reaches the inner (new window)" "^$((before+1))\$" windows
+expect_soon "chord hands keyboard focus to the work pane" "^$RIGHT\$" OUT display -p -t flok '#{pane_id}'
 IN bind-key b new-window -n viab
 "$BIN" focus; sleep 0.3
-OUT send-keys -t "$SIDEBAR" C-b; sleep 0.3; OUT send-keys -t "$SIDEBAR" b; sleep 0.8
-expect "prefix b from the sidebar runs the inner binding" 'viab' "$(IN list-windows -t "$sess" -F '#{window_name}')"
+OUT send-keys -t "$SIDEBAR" C-b; sleep 0.3; OUT send-keys -t "$SIDEBAR" b
+expect_soon "prefix b from the sidebar runs the inner binding" 'viab' IN list-windows -t "$sess" -F '#{window_name}'
 expect "prefix b keeps the sidebar focused" "^$SIDEBAR\$" "$(OUT display -p -t flok '#{pane_id}')"
 "$BIN" focus; sleep 0.3
 
@@ -129,30 +128,25 @@ expect "filter drops unrelated rows"     '^0$' "$(printf '%s\n' "$dumpf" | grep 
 
 # interactive keys UI rendered inside an inner pane (popups cannot be captured)
 IN new-window -d -t Beta -n keysui "FLOK_CONFIG=$FLOK_CONFIG FLOK_STATE=$FLOK_STATE $BIN keys"
-sleep 1
 KP=$(IN display -p -t Beta:keysui '#{pane_id}')
+expect_soon "keys UI title + badge"     'keybinds.*esc close' IN capture-pane -p -t "$KP"
 ui=$(IN capture-pane -p -t "$KP")
-expect "keys UI title + badge"     'keybinds.*esc close' "$ui"
 expect "keys UI hint line"         'press / to filter'   "$ui"
 expect "keys UI shows a binding"   'hide/show sidebar'    "$ui"   # flok's own rows come first (b was rebound above); stock notes are checked in the dump
 expect "keys UI labels the server keys" 'server 1 to the front' "$ui"
 IN send-keys -t "$KP" /kill   # one chunk on purpose: multi-rune input must still work
-sleep 0.5
+expect_soon "keys UI filter mode"       'search: kill'        IN capture-pane -p -t "$KP"
 ui=$(IN capture-pane -p -t "$KP")
-expect "keys UI filter mode"       'search: kill'        "$ui"
 expect "keys UI filtered rows"     '[Kk]ill'             "$ui"   # tmux notes say "Kill", flok's own labels "kill window" (< 3.1)
 IN send-keys -t "$KP" Escape; sleep 0.3; IN send-keys -t "$KP" Escape
-sleep 0.5
-expect "esc closes the keys UI (pane gone)" '^0$' "$(IN list-panes -a -F '#{pane_id}' | grep -c "^$KP\$" || true)"
+keys_panes() { IN list-panes -a -F '#{pane_id}' | grep -c "^$KP\$" || true; }
+expect_soon "esc closes the keys UI (pane gone)" '^0$' keys_panes
 
 # sidebar '?' opens the same overlay in-pane
 OUT send-keys -t "$SIDEBAR" '?'
-sleep 0.8
-snap=$(capture)
-expect "sidebar ? shows keybinds overlay" 'keybinds' "$snap"
+expect_soon "sidebar ? shows keybinds overlay" 'keybinds' capture
 OUT send-keys -t "$SIDEBAR" Escape
-sleep 0.5
-expect "esc returns to the sidebar" '^sessions' "$(capture)"
+expect_soon "esc returns to the sidebar" '^sessions' capture
 
 # an older snippet's A (flok prev) is flok's own binding: a restarted sidebar brings it up to
 # date; the user's own @ (join-pane, say) is a conflict and stays

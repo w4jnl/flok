@@ -64,8 +64,7 @@ wait_file "$SERVE_OUT" '"type":"notes"' 3 || true
 expect "the claim is granted to the first importer" '"type":"notes","on":true,"name":"e2e-cli"' "$(cat "$SERVE_OUT")"
 expect "the host records its importer" '"name":"e2e-cli"' "$(cat "$T/hosts/beta/state/notes-importer.json" 2>/dev/null)"
 printf '{"type":"visible","on":false}\n' >&7
-sleep 0.5
-expect "visible=false lands in the host's terminal-focus marker" '^0$' "$(cat "$T/hosts/beta/state/terminal-focus" 2>/dev/null)"
+expect_soon "visible=false lands in the host's terminal-focus marker" '^0$' cat "$T/hosts/beta/state/terminal-focus"
 # a hook on the host while served: the state travels as a snap, the sound as an event, nothing plays there
 rhook beta claude '{"hook_event_name":"SessionStart","source":"startup","session_id":"r1","cwd":"'"$R"'"}'
 rhook beta claude '{"hook_event_name":"UserPromptSubmit","session_id":"r1"}'
@@ -92,8 +91,7 @@ expect "serve wrote nothing to stderr" '^$' "$(cat "$T/serve-err")"
 sound_guard_passed "$T/hosts/beta/state" || true   # past the per-pane sound rate limit
 rhook beta claude '{"hook_event_name":"PostToolUse","session_id":"r1","tool_name":"Bash","tool_use_id":"t1"}'
 rhook beta claude '{"hook_event_name":"PermissionRequest","session_id":"r1","tool_name":"Bash","tool_input":{"command":"pwd"},"tool_use_id":"t2"}'
-sleep 0.5
-expect "unserved, the host's hook plays again through [sounds] command" 'request\.wav' "$(cat "$T/hosts/beta/played" 2>/dev/null)"
+expect_soon "unserved, the host's hook plays again through [sounds] command" 'request\.wav' cat "$T/hosts/beta/played"
 
 # --- flok host status: one-shot connections through the fake ssh -----------------------------
 rc=0; out=$(cli host status 2>&1) || rc=$?
@@ -251,12 +249,15 @@ tmux -L e2e-beta detach-client 2>/dev/null || true
 wait_for '✗ beta' 10 || true
 snap=$(capture)
 expect "a lost host shows ✗ with the reason or a countdown" '✗ beta +full +(retry in [0-9]+s|unreachable)' "$snap"
-expect "its agents left the list" '^0$' "$(printf '%s\n' "$snap" | grep -c 'beta · claude' || true)"
+expect "its agents stay in the list, marked stale" ' stale *$' "$snap"
+expect "... still under its name" 'beta · claude' "$snap"
+expect_soon "... and snapshot.json says so" '^True$' json "$SNAP" "all(a.get('stale') for a in s['agents'] if a.get('host') == 'beta')"
 for _ in $(seq 1 80); do OUT capture-pane -p -t "$BETA_PANE" | grep -q 'unreachable' && break; sleep 0.1; done
 expect "the parked pane says why and when it retries" 'flok: beta unreachable \(Connection refused\), retry in [0-9]+s' "$(OUT capture-pane -p -t "$BETA_PANE")"
 rm -f "$T/down-beta"
 wait_hosts "beta=connected gamma=connected" 15 || true
 expect "beta reconnects once reachable" '^beta=connected gamma=connected$' "$(snap_hosts)"
+expect_soon "... and its agents are current again" '^0$' json "$SNAP" "sum(1 for a in s['agents'] if a.get('stale'))"
 for _ in $(seq 1 80); do [ "$(tmux -L e2e-beta list-clients | wc -l | tr -d ' ')" = 1 ] && break; sleep 0.1; done
 expect "the parked pane re-attaches" '^1$' "$(tmux -L e2e-beta list-clients | wc -l | tr -d ' ')"
 
@@ -338,7 +339,9 @@ expect "... its own answers send-prefix -2" 'prefix +C-b +send-prefix -2' "$(tmu
 expect "... and the host's own prefix is recorded in its server" '^prefix C-b$' "$(tmux -L e2e-gamma show-options -gqv @flok-orig-prefix)"
 expect "the mapped keys reach beta's tmux (relay)" 'prefix +Tab +run-shell -b .*relay last session' "$(tmux -L e2e-beta list-keys -T prefix)"
 expect "... and gamma's (option)" 'prefix +Tab +set-option -g @flok-request "last session"' "$(tmux -L e2e-gamma list-keys -T prefix)"
-expect "the info screen names the mirrored prefix" 'C-a there too' "$(OUT send-keys -t "$SIDEBAR" i; sleep 0.5; capture; OUT send-keys -t "$SIDEBAR" Escape)"
+OUT send-keys -t "$SIDEBAR" i
+expect_soon "the info screen names the mirrored prefix" 'C-a there too' capture
+OUT send-keys -t "$SIDEBAR" Escape
 FRONT=$(rt "r['right_pane']")
 tmux -L e2e-gamma set-option -g @flok-request hide   # what prefix B does inside gamma's session
 for _ in $(seq 1 40); do [ "$(OUT display -p -t "$FRONT" '#{window_zoomed_flag}')" = 1 ] && break; sleep 0.1; done
@@ -496,7 +499,7 @@ OUT send-keys -t "$SIDEBAR" g j j x
 wait_for 'remove gamma\? y/n' 3 || true
 expect "x asks before removing" 'remove gamma\? y/n' "$(capture)"
 OUT send-keys -t "$SIDEBAR" n
-sleep 0.5
+wait_gone 'remove gamma' 3 || true
 expect "n keeps the host" 'gamma +plain +off' "$(capture)"
 OUT send-keys -t "$SIDEBAR" x y
 for _ in $(seq 1 50); do capture | grep -q 'gamma' || break; sleep 0.1; done
@@ -546,8 +549,7 @@ expect "the reconnect started a new serve there" '^changed$' "$([ -n "$after" ] 
 
 # down leaves the remote servers alone
 "$BIN" down
-sleep 0.5
-expect "the outer is gone" '^0$' "$(OUT list-sessions 2>/dev/null | wc -l | tr -d ' ')"
+expect_soon "the outer is gone" '^gone$' server_state e2e-outer
 expect "beta's tmux survives flok down" 'Remote' "$(tmux -L e2e-beta list-sessions -F '#{session_name}')"
 expect "gamma's tmux survives flok down" 'Remote' "$(tmux -L e2e-gamma list-sessions -F '#{session_name}')"
 finish
