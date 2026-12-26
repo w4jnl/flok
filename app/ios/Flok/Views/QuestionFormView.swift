@@ -41,12 +41,16 @@ struct FormDraft: Equatable {
     func answered(_ i: Int) -> Bool { !selected[i].isEmpty || !trimmedOther(i).isEmpty }
     /// Every question answered: the form will not warn of one left open.
     var complete: Bool { form.questions.indices.allSatisfy(answered) }
+    /// How far question i's words go over what the instance takes (it counts code points); 0 when they fit.
+    func excess(_ i: Int) -> Int { max(0, trimmedOther(i).unicodeScalars.count - Self.maxOther) }
+    /// Everything answered and nothing too long: the words are never cut behind the user's back.
+    var sendable: Bool { complete && form.questions.indices.allSatisfy { excess($0) == 0 } }
 
     var body: FormAnswerBody {
         FormAnswerBody(answers: form.questions.indices.map { i in
             let words = trimmedOther(i)
             return FormChoice(selected: selected[i].isEmpty ? nil : selected[i].sorted(),
-                              other: words.isEmpty ? nil : String(words.prefix(Self.maxOther)))
+                              other: words.isEmpty ? nil : words)
         })
     }
 }
@@ -81,6 +85,12 @@ struct QuestionFormView: View {
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .submitLabel(.done)
+                        let count = draft.trimmedOther(i).unicodeScalars.count
+                        if count > FormDraft.maxOther * 3 / 4 {
+                            Text(draft.excess(i) > 0 ? "\(count) of \(FormDraft.maxOther) characters: \(draft.excess(i)) too many" : "\(count) of \(FormDraft.maxOther) characters")
+                                .font(.caption).monospacedDigit()
+                                .foregroundStyle(draft.excess(i) > 0 ? Palette.orange : Color.secondary)
+                        }
                     } header: {
                         Text("\(q.header ?? "Question \(i + 1)") · \(q.isMulti ? "pick any" : "pick one")")
                     }
@@ -101,7 +111,7 @@ struct QuestionFormView: View {
                     Button { Task { await submit() } } label: {
                         if sending { ProgressView() } else { Text("Submit") }
                     }
-                    .disabled(!draft.complete || sending)
+                    .disabled(!draft.sendable || sending)
                 }
             }
             .interactiveDismissDisabled(sending)

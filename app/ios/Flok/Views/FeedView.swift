@@ -5,6 +5,7 @@ import SwiftUI
 struct FeedView: View {
     let state: FeedState?
     var onTap: () -> Void = {}
+    static let readable: CGFloat = 720
     @State private var follow = BottomFollower()
     @State private var waitedLong = false
 
@@ -21,7 +22,8 @@ struct FeedView: View {
                     Color.clear.frame(width: 1, height: 1).id("bottom")
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: Self.readable, alignment: .leading)
+                .frame(maxWidth: .infinity) // an iPad's width is too wide a line to read
             }
             .background(Color(UIColor.systemBackground))
             .scrollDismissesKeyboard(.immediately)
@@ -37,7 +39,7 @@ struct FeedView: View {
                         follow.resume()
                         toBottom(proxy)
                     } label: {
-                        Image(systemName: "arrow.down").fontWeight(.semibold).padding(10)
+                        Image(systemName: "arrow.down").fontWeight(.semibold).frame(width: 44, height: 44)
                     }
                     .background(.thinMaterial, in: Circle())
                     .padding(12)

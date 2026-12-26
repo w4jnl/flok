@@ -21,7 +21,7 @@ struct Bounce: ViewModifier {
             view.scaleEffect(pose.scale)
                 .overlay {
                     if flash {
-                        RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(pose.glow)).allowsHitTesting(false)
+                        RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(pose.glow)).allowsHitTesting(false)
                     }
                 }
         } keyframes: { _ in
@@ -65,27 +65,52 @@ struct BounceButton<Label: View>: View {
 }
 
 struct SpringyButton: ButtonStyle {
-    enum Look { case plain, tinted, prominent }
+    enum Look { case plain, tinted, prominent, danger }
     var look: Look = .plain
 
+    /// What a finger needs, whatever the label's size.
+    static let target: CGFloat = 44
+
     func makeBody(configuration c: Configuration) -> some View {
-        dressed(c.label)
+        Face(look: look, label: c.label)
             .scaleEffect(c.isPressed ? 0.8 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.5), value: c.isPressed)
     }
 
-    @ViewBuilder private func dressed(_ label: Configuration.Label) -> some View {
-        switch look {
-        case .plain:
+    /// The dressed label; a disabled one goes grey, so it does not look like a button to press.
+    private struct Face: View {
+        let look: Look
+        let label: Configuration.Label
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
             label
-        case .tinted:
-            label.foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-        case .prominent:
-            label.foregroundStyle(.white)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(ink)
+                .padding(.horizontal, look == .plain ? 4 : 12).padding(.vertical, 7)
+                .frame(minWidth: SpringyButton.target, minHeight: SpringyButton.target)
+                .background(ground, in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+        }
+
+        private var ink: Color {
+            if !enabled { return Color(UIColor.tertiaryLabel) }
+            switch look {
+            case .plain: return .primary
+            case .tinted: return .accentColor
+            case .prominent: return Palette.onAccent
+            case .danger: return Palette.red
+            }
+        }
+
+        private var ground: Color {
+            if look == .plain { return .clear }
+            if !enabled { return Color(UIColor.tertiarySystemFill) }
+            switch look {
+            case .plain: return .clear
+            case .tinted: return .accentColor.opacity(0.12)
+            case .prominent: return .accentColor
+            case .danger: return Palette.red.opacity(0.14)
+            }
         }
     }
 }
