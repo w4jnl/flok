@@ -23,7 +23,7 @@ struct WireTests {
         #expect(inst.agents[0].paneRef == "%3" && inst.agents[0].state == .blocked)
         #expect(inst.agents[1].paneRef == "beta:%1" && inst.agents[1].state == .done)
         #expect(inst.agents[2].state == .unknown, "an unknown state does not break decoding")
-        #expect(StateStyle.label(inst.agents[0]) == "needs you: perm:Bash")
+        #expect(StateStyle.label(inst.agents[0]) == "wants to run Bash")
         #expect(StateStyle.label(inst.agents[1]) == "done")
     }
 
@@ -128,10 +128,10 @@ struct NotificationTests {
         #expect(NotificationAction.deny.keys == ["Escape"])
         #expect(NotificationAction.reply.keys == ["Enter"], "a reply is its text, then Enter")
         #expect(NotificationAction.seen.keys == nil && NotificationAction.mute.keys == nil)
-        #expect(NotificationCategory.permission.actions.map(\.identifier) == ["APPROVE", "DENY", "REPLY", "MUTE_1H"])
+        #expect(NotificationCategory.permission.actions.map(\.identifier) == ["APPROVE", "DENY", "MUTE_1H"], "a reply's Enter would approve what it refuses")
         #expect(NotificationCategory.question.actions.map(\.identifier) == ["REPLY", "MUTE_1H"])
         #expect(NotificationCategory.done.actions.map(\.identifier) == ["REPLY", "SEEN", "MUTE_1H"])
-        #expect(NotificationCategory.all.allSatisfy { c in c.actions.contains { $0 is UNTextInputNotificationAction && $0.identifier == "REPLY" } }, "every category has the text field")
+        #expect(NotificationCategory.all.filter { $0.identifier != "FLOK_PERMISSION" }.allSatisfy { c in c.actions.contains { $0 is UNTextInputNotificationAction && $0.identifier == "REPLY" } }, "the others have the text field")
         #expect(Set(NotificationCategory.all.map(\.identifier)) == ["FLOK_PERMISSION", "FLOK_QUESTION", "FLOK_DONE"])
         let answers = NotificationCategory.all.flatMap(\.actions).filter { ["APPROVE", "DENY", "REPLY"].contains($0.identifier) }
         #expect(!answers.isEmpty && answers.allSatisfy { $0.options.contains(.authenticationRequired) }, "an answer from the Lock Screen needs the phone unlocked")
@@ -150,13 +150,13 @@ struct PushTests {
         let p = try #require(PushPayload(["instance": "Home", "pane": "macmini:%1", "agent": "docker", "host": "macmini", "session": "infra",
                                           "kind": "blocked", "reason": "permission:Bash", "push_kind": "permission"]))
         #expect(p.place == "Home / macmini · infra")
-        #expect(p.glyph == "●" && p.label == "needs you: perm:Bash" && p.answerable && p.tileName == "tile-attention")
+        #expect(p.glyph == "●" && p.label == "wants to run Bash" && p.answerable && p.tileName == "tile-attention")
         #expect(PushPayload(["pane": "%1"]) == nil, "no instance, not a flok push")
     }
 
     @Test func anOlderRelayWithoutPushKindIsSortedTheSameWay() throws {
         #expect(PushPayload(["instance": "Home", "pane": "%1", "kind": "blocked", "reason": "question"])?.pushKind == "question")
-        #expect(PushPayload(["instance": "Home", "pane": "%1", "kind": "blocked", "reason": "permission"])?.label == "needs you: perm")
+        #expect(PushPayload(["instance": "Home", "pane": "%1", "kind": "blocked", "reason": "permission"])?.label == "needs a permission")
         let failed = try #require(PushPayload(["instance": "Home", "pane": "%1", "kind": "error"]))
         #expect(failed.glyph == "✗" && failed.label == "failed" && !failed.answerable && failed.wantsYou)
         let done = try #require(PushPayload(["instance": "Home", "pane": "%1", "kind": "done"]))
@@ -249,7 +249,7 @@ struct PrefsTests {
         #expect(!p.hasExpired(now: now))
     }
 
-    @Test func theSpinnerTurnsAQuarterEveryFrame() {
+    @MainActor @Test func theSpinnerTurnsAQuarterEveryFrame() {
         let t0 = Date(timeIntervalSinceReferenceDate: 1000)
         let frames = (0..<5).map { StateGlyph.frame(at: t0.addingTimeInterval(Double($0) * StateGlyph.frameTime)) }
         #expect(frames == ["◐", "◓", "◑", "◒", "◐"])
@@ -298,7 +298,7 @@ struct LiveActivityTests {
         let st = LiveActivities.overview(f.instances ?? [])
         #expect(st.working == 2 && st.waiting == 1 && st.done == 1, "an offline instance does not count")
         #expect(st.rows.map(\.agent) == ["asks", "done-unseen", "w-old"])
-        #expect(st.rows[0].label == "needs you: perm:Bash" && st.rows[2].label == "working", "no tool: a tool change is not a push")
+        #expect(st.rows[0].label == "wants to run Bash" && st.rows[2].label == "working", "no tool: a tool change is not a push")
     }
 
     @Test func linksOpenTheAgent() throws {
