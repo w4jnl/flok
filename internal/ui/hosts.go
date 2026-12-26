@@ -200,8 +200,9 @@ func (m *Model) applyHosts(set hosts.Set) tea.Cmd {
 		return nil
 	}
 	m.hostsApplied = true
-	prev := m.hostSet
+	prev, at := m.hostSet, m.cursorRows()
 	m.hostSet, m.hostList = set, set.Hosts
+	m.restoreCursor(at)
 	for _, h := range set.Hosts { // a host that reconnects reads connecting until the new connection speaks
 		if old, ok := prev.Get(h.Name); ok && h.Enabled && hosts.ConnChanged(old, h) {
 			m.remotes[h.Name] = hostView{state: remote.Connecting, gen: m.remotes[h.Name].gen}
@@ -286,6 +287,54 @@ func (m *Model) hostPanesCmd() tea.Cmd {
 	}
 }
 
+// rowKeys names the rows of a panel by what they are: an agent's pane, a session, a host.
+func (m Model) rowKeys(panel int) []string {
+	var out []string
+	switch panel {
+	case panelHosts:
+		for i := 0; i < m.hostRowCount(); i++ {
+			host, _ := m.hostAt(i)
+			out = append(out, "host "+host)
+		}
+	case panelSpaces:
+		for _, s := range m.snap.Spaces {
+			out = append(out, s.Host+":"+s.SessionID)
+		}
+	default:
+		for _, a := range m.snap.Agents {
+			out = append(out, nameKey(a))
+		}
+	}
+	return out
+}
+
+// cursorRows is what each panel's cursor is on; restoreCursor puts the cursors back on those
+// rows after the lists changed under them (a row that is gone leaves its cursor in place).
+func (m Model) cursorRows() [3]string {
+	var at [3]string
+	for p := range at {
+		if ks := m.rowKeys(p); m.cursor[p] >= 0 && m.cursor[p] < len(ks) {
+			at[p] = ks[m.cursor[p]]
+		}
+	}
+	return at
+}
+
+func (m *Model) restoreCursor(at [3]string) {
+	for p, key := range at {
+		if key == "" {
+			continue
+		}
+		for i, k := range m.rowKeys(p) {
+			if k == key {
+				m.cursor[p] = i
+				break
+			}
+		}
+	}
+	m.clamp()
+}
+
 // syncVisible tells every host whether the user can see its work pane: it is in front and the
 // terminal window is focused. Hosts use it for done/idle and sound suppression.
 func (m Model) syncVisible() {
@@ -301,6 +350,7 @@ func (m Model) syncVisible() {
 // (published), m.snap what the panels render, with the sessions of the front host only.
 func (m *Model) refederate() {
 	var remotes []merge.HostSnapshot
+	at := m.cursorRows()
 	m.tieNames("", m.local.Server)
 	for _, h := range m.hostList {
 		if v, ok := m.remotes[h.Name]; ok && v.hasSnap {
@@ -323,45 +373,9 @@ func (m *Model) refederate() {
 			}
 		}
 		m.snap.Spaces = sp
-		// a host that cannot deliver says why in the footer (the row only has room for the
-		// state); one without flok, or with one too old, says how to fix that from here
-		for _, h := range m.hostList {
-			v, ok := m.remotes[h.Name]
-			if !ok || !h.Enabled {
-				continue
-			}
-			switch v.state {
-			case remote.Connected, remote.Stale, remote.Connecting, remote.Disabled, "":
-			case remote.NoFlok:
-				m.snap.Warnings = append(m.snap.Warnings, h.Name+": no flok there · I installs it (flok host install "+h.Name+")")
-			case remote.OldFlok, remote.Incompatible:
-				d := v.detail
-				if d == "" {
-					d = v.state.Label()
-				}
-				m.snap.Warnings = append(m.snap.Warnings, h.Name+": "+d+" · I installs this flok")
-			default:
-				if v.detail != "" {
-					m.snap.Warnings = append(m.snap.Warnings, h.Name+": "+v.detail)
-				}
-			}
-			if v.notesHolder != "" { // another machine imports its session reports
-				m.snap.Warnings = append(m.snap.Warnings, h.Name+": session reports go through "+v.notesHolder+" (flok host notes "+h.Name+" on --take)")
-			}
-			// a host whose flok cannot relay keys says so too: nothing else would
-			if m.d.Cfg.Hosts.Keys && v.state == remote.Connected && v.hello != nil && !v.hello.Has(proto.FeatureKeys) {
-				m.snap.Warnings = append(m.snap.Warnings, h.Name+": upgrade flok there, no key relay ("+strings.TrimSpace(versionWord(v.hello.Version))+") · I")
-			} else if m.d.Cfg.Hosts.Keys && len(m.d.Cfg.Keys.Map) > 0 && v.state == remote.Connected && v.hello != nil && !v.hello.Has(proto.FeatureKeyMap) {
-				m.snap.Warnings = append(m.snap.Warnings, h.Name+": upgrade flok there for [keys] map ("+strings.TrimSpace(versionWord(v.hello.Version))+") · I")
-			}
-		}
 	}
-	if w := m.linkWarning(); w != "" { // the relay link is down: say so, after the hosts
-		m.snap.Warnings = append(append([]string(nil), m.snap.Warnings...), w)
-	}
-	if len(m.d.Notices) > 0 { // after the hosts' warnings; a fresh slice, m.fed is what gets published
-		m.snap.Warnings = append(append([]string(nil), m.snap.Warnings...), m.d.Notices...)
-	}
+	m.snap.Warnings = m.warnings()
+	m.restoreCursor(at)
 	m.noteFocus()
 	m.notePush()
 	m.vc.valid = false
@@ -427,7 +441,10 @@ func (m *Model) onRemote(msg remote.Msg) tea.Cmd {
 	if msg.Snap != nil {
 		v.snap, v.hasSnap, v.lostAt, changed = msg.Snap.ToMerge(), true, time.Time{}, true
 	}
-	if msg.Event == nil && msg.Snap == nil && msg.Request == "" { // a state transition
+	if msg.Err != "" { // a jump that failed over there
+		m.fail(msg.Host + ": " + msg.Err)
+	}
+	if msg.Event == nil && msg.Snap == nil && msg.Request == "" && msg.Err == "" { // a state transition
 		changed = v.state != msg.State || v.detail != msg.Detail
 		v.state, v.detail, v.retryAt = msg.State, msg.Detail, msg.RetryAt
 		if msg.Hello != nil {
@@ -731,8 +748,13 @@ func (m Model) hostKey(k, host string) (tea.Model, tea.Cmd) {
 			}
 		})
 	case "x":
+		widen, ok := m.widen()
+		if !ok {
+			m.fail("x: the rail has no room for the question, widen the sidebar first")
+			return m, nil
+		}
 		m.confirmRemove = host
-		return m, nil
+		return m, widen
 	case "i":
 		m.openHostInfo(host)
 		return m, nil
@@ -819,7 +841,9 @@ func (m Model) removeHostCmd(host string) tea.Cmd {
 
 // openHostInfo shows a host's details in the help overlay.
 func (m *Model) openHostInfo(host string) {
-	h := NewHelp(m.theme, []keys.Section{m.hostInfoSection(host)}, false)
+	sec := m.hostInfoSection(host)
+	h := NewHelp(m.theme, []keys.Section{sec}, false)
+	h.title, h.rows = sec.Name, h.rows[1:] // the title says whose details these are, no header repeats it
 	h.width, h.height = m.width, m.height
 	m.help = &h
 }
@@ -1050,13 +1074,13 @@ func (m Model) hostRow(i, w int) string {
 	if gap < 0 {
 		gap = 0
 	}
-	row := lead + base.Foreground(col).Render(glyph) + base.Render(" ") + nameStyle.Render(name)
+	row := lead + base.Foreground(t.On(base, col)).Render(glyph) + base.Render(" ") + nameStyle.Render(name)
 	if tag != "" {
-		row += base.Render(" ") + base.Foreground(t.Comment).Render(tag)
+		row += base.Render(" ") + base.Foreground(t.On(base, t.Comment)).Render(tag)
 	}
 	row += base.Render(strings.Repeat(" ", gap))
 	if detail != "" {
-		row += base.Render(" ") + base.Foreground(dcol).Render(detail)
+		row += base.Render(" ") + base.Foreground(t.On(base, dcol)).Render(detail)
 	}
 	return pad(row, w, base)
 }

@@ -95,7 +95,7 @@ func (m *Model) lastCmd(kind string) tea.Cmd {
 	switch kind {
 	case "pane", "window", "session", "agent", "server":
 	default:
-		m.errText = "last: session, window, pane, agent or server"
+		m.fail("last: session, window, pane, agent or server")
 		return nil
 	}
 	e, ok := m.lastTarget(kind)
@@ -104,7 +104,7 @@ func (m *Model) lastCmd(kind string) tea.Cmd {
 		if !ok { // no other server in the history yet: the one the last swap left, as `host last` does
 			rt, err := launcher.ReadRuntime()
 			if err != nil || rt.PreviousFront == "" {
-				m.errText = "last server: no previous server yet"
+				m.fail("last server: no previous server yet")
 				return nil
 			}
 			if host = rt.PreviousFront; host == agent.LocalHost {
@@ -112,14 +112,14 @@ func (m *Model) lastCmd(kind string) tea.Cmd {
 			}
 		}
 		if host == m.front {
-			m.errText = "last server: already on " + hostLabel(host)
+			m.fail("last server: already on " + hostLabel(host))
 			return nil
 		}
 		if _, known := m.hostSet.Get(host); !known && host != "" {
-			m.errText = "last server: no host " + host
+			m.fail("last server: no host " + host)
 			return nil
 		}
-		return m.frontCmd(host)
+		return m.frontCmd(host, false)
 	}
 	if !ok {
 		// nothing flok saw in this window or session: tmux's own memory of the local server
@@ -135,7 +135,7 @@ func (m *Model) lastCmd(kind string) tea.Cmd {
 				return switchedMsg{err}
 			}
 		}
-		m.errText = fmt.Sprintf("last %s: nowhere to go back to yet", kind)
+		m.fail(fmt.Sprintf("last %s: nowhere to go back to yet", kind))
 		return nil
 	}
 	return m.gotoCmd(e.Host, e.SessionID, e.WindowID, e.PaneID, false)

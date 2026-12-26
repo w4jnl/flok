@@ -91,6 +91,7 @@ func (m Model) publish() {
 			Compressed: st.Compressed}
 	}
 	if m.publisher != nil {
+		s.Messages = m.snap.Warnings
 		_, _ = m.publisher.Publish(s, time.Now())
 	}
 }

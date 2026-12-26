@@ -288,7 +288,7 @@ func TestPanelCycleAndKeys(t *testing.T) {
 	if press('i') != nil || m.help == nil {
 		t.Fatal("i opens the info overlay")
 	}
-	if view := strings.Join(render(m, 60, 30), "\n"); !strings.Contains(view, "none: flok 0.4.6 there pred") { // the overlay is as wide as the sidebar
+	if view := strings.Join(render(m, 60, 30), "\n"); !strings.Contains(view, "none: flok 0.4.6 there") || !strings.Contains(view, "predates the key relay,") { // wrapped, not cut
 		t.Fatalf("info overlay, old flok:\n%s", view)
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
@@ -479,11 +479,11 @@ func TestCursorBarWhenFocused(t *testing.T) {
 func TestRequestsMatchHostsInAnyCase(t *testing.T) {
 	m := multiHostModel(t)
 	m.front = "beta" // no outer here: only the front host's goto builds a command
-	if cmd := m.runRequest(state.Request{Cmd: "goto", Host: "BETA", Pane: "%1"}); cmd == nil || m.errText != "" {
-		t.Fatalf("goto BETA:%%1 must reach beta's agent: cmd=%v err=%q", cmd != nil, m.errText)
+	if cmd := m.runRequest(state.Request{Cmd: "goto", Host: "BETA", Pane: "%1"}); cmd == nil || m.actionErr != "" {
+		t.Fatalf("goto BETA:%%1 must reach beta's agent: cmd=%v err=%q", cmd != nil, m.actionErr)
 	}
-	if cmd := m.runRequest(state.Request{Cmd: "goto", Host: "nope", Pane: "%1"}); cmd != nil || m.errText == "" {
-		t.Fatalf("an unknown host still fails: cmd=%v err=%q", cmd != nil, m.errText)
+	if cmd := m.runRequest(state.Request{Cmd: "goto", Host: "nope", Pane: "%1"}); cmd != nil || m.actionErr == "" {
+		t.Fatalf("an unknown host still fails: cmd=%v err=%q", cmd != nil, m.actionErr)
 	}
 }
 
@@ -530,12 +530,12 @@ func TestInstallKeyAndNoFlokNotice(t *testing.T) {
 		t.Fatalf("old-flok notice:\n%s", joined)
 	}
 	// the reconnect request: an unknown host lands in the footer, a known one needs the manager
-	if cmd := m.runRequest(state.Request{Cmd: "reconnect", Host: "nope"}); cmd != nil || m.errText != "no host nope" {
-		t.Fatalf("reconnect unknown: %v %q", cmd, m.errText)
+	if cmd := m.runRequest(state.Request{Cmd: "reconnect", Host: "nope"}); cmd != nil || m.actionErr != "no host nope" {
+		t.Fatalf("reconnect unknown: %v %q", cmd, m.actionErr)
 	}
-	m.errText = ""
-	if cmd := m.runRequest(state.Request{Cmd: "reconnect", Host: "BETA"}); cmd != nil || m.errText != "" {
-		t.Fatalf("reconnect without a manager: %v %q", cmd, m.errText)
+	m.actionErr = ""
+	if cmd := m.runRequest(state.Request{Cmd: "reconnect", Host: "BETA"}); cmd != nil || m.actionErr != "" {
+		t.Fatalf("reconnect without a manager: %v %q", cmd, m.actionErr)
 	}
 	found, foundP := false, false
 	for _, b := range SidebarKeySections(true)[1].Bindings {

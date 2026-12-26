@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -99,7 +100,9 @@ type Model struct {
 	offset        [3]int
 	frame         int
 	animating     bool
-	errText       string
+	errText       string // the local poll's error, until a poll works
+	actionErr     string // why the last action did nothing, until the next key or actionErrFor passed (fail)
+	actionErrAt   time.Time
 	help          *HelpModel
 	publisher     *snapshot.Publisher
 	vc            *viewCache // rendered frame, reused while nothing changed
@@ -436,6 +439,25 @@ func (m Model) anyWorking() bool {
 	return false
 }
 
+// actionErrFor is how long the footer shows why an action failed.
+const actionErrFor = 6 * time.Second
+
+// fail puts the reason an action did nothing into the footer. It is not tied to the polls,
+// which would clear it within a second.
+func (m *Model) fail(why string) {
+	m.actionErr, m.actionErrAt = why, time.Now()
+	m.vc.valid = false
+	m.clamp() // the footer grew
+}
+
+func (m *Model) clearFail() {
+	if m.actionErr != "" {
+		m.actionErr = ""
+		m.vc.valid = false
+		m.clamp()
+	}
+}
+
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.help != nil {
 		switch msg.(type) {
@@ -469,6 +491,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.linkWarnDue() { // the relay has been out of reach for a while: the footer says so now
 			m.refederate()
 			m.publish()
+		}
+		if time.Since(m.actionErrAt) >= actionErrFor {
+			m.clearFail()
 		}
 		if m.expireLost() {
 			m.refederate()
@@ -589,12 +614,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, batch(append(cmds, m.animCmd())...)
 	case switchedMsg:
 		if msg.err != nil {
-			m.errText = msg.err.Error()
+			m.fail(msg.err.Error())
 		}
 		return m, m.poll()
 	case frontMsg: // a host's work pane came to the front
 		if msg.err != nil {
-			m.errText = msg.err.Error()
+			m.fail(msg.err.Error())
 		}
 		var flash tea.Cmd
 		if msg.pane != "" {
@@ -611,7 +636,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, batch(m.hostPanesCmd(), m.poll(), flash) // a host that left while in front loses its pane now
 	case hostsMsg: // hosts.json (re)read
 		if msg.err != nil {
-			m.errText = msg.err.Error()
+			m.fail(msg.err.Error())
 			return m, nil
 		}
 		return m, m.applyHosts(msg.set)
@@ -656,7 +681,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			err = v.err
 		}
 		if err != nil {
-			m.errText = err.Error()
+			m.fail(err.Error())
 		}
 		return m, nil
 	case stateChangedMsg: // hook record, seen mark, hosts.json, a request or a marker changed on disk
@@ -707,6 +732,7 @@ func (m Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	k := msg.String()
 	m.debugf("key %q focused=%v panel=%d cursor=%v rail=%v", k, m.focused, m.panel, m.cursor, m.isRail())
+	m.clearFail()
 	if m.prefixPending {
 		m.prefixPending = false
 		if k == "esc" {
@@ -737,7 +763,7 @@ func (m Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.renameText = ""
 		default:
 			if len(msg.Runes) > 0 && !strings.HasPrefix(k, "ctrl+") && !strings.HasPrefix(k, "alt+") {
-				m.renameText += string(msg.Runes)
+				m.renameText += oneLine(msg.Runes)
 			}
 		}
 		m.vc.valid = false
@@ -783,9 +809,15 @@ func (m Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "n": // name the agent row under the cursor (an empty name restores its directory)
 		if m.panel == panelAgents {
 			if i := m.cursor[panelAgents]; i < len(m.snap.Agents) {
+				widen, ok := m.widen()
+				if !ok {
+					m.fail("n: the rail has no room for the name, widen the sidebar first")
+					return m, nil
+				}
 				m.renaming, m.renameKey = true, nameKey(m.snap.Agents[i])
 				m.renameText = m.names[m.renameKey]
 				m.vc.valid = false
+				return m, widen
 			}
 		}
 		return m, nil
@@ -850,13 +882,7 @@ func (m Model) activate(panel, idx int, keepFocus bool) tea.Cmd {
 		if !ok {
 			return nil
 		}
-		outer := m.d.Outer
-		return m.swapCmd(host, func(pane string) error {
-			if !keepFocus && outer != nil && pane != "" {
-				_, _ = outer.Run("select-pane", "-t", pane)
-			}
-			return nil
-		})
+		return m.frontCmd(host, keepFocus)
 	case panelSpaces:
 		if idx < 0 || idx >= len(m.snap.Spaces) {
 			return nil
@@ -870,6 +896,30 @@ func (m Model) activate(panel, idx int, keepFocus bool) tea.Cmd {
 		a := m.snap.Agents[idx]
 		return m.gotoCmd(a.Host, a.SessionID, a.WindowID, a.PaneID, keepFocus)
 	}
+}
+
+// widen turns the rail into the full sidebar for a prompt that has no room there: nil when it
+// is wide already, false when it cannot (no flok to run).
+func (m Model) widen() (tea.Cmd, bool) {
+	if !m.isRail() {
+		return nil, true
+	}
+	cmd := m.runFlok("toggle")
+	return cmd, cmd != nil
+}
+
+// oneLine is typed or pasted text as a name can hold it: line breaks and tabs become spaces,
+// other control characters go.
+func oneLine(rs []rune) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, string(rs))
 }
 
 type helpPopupFailedMsg struct{ err error }
@@ -897,11 +947,11 @@ func (m *Model) openHelp() tea.Cmd {
 func (m *Model) openHelpInline() {
 	bindings, prefix, err := keys.Collect(m.d.Inner, m.d.Cfg.Keys.Tables)
 	if err != nil {
-		m.errText = err.Error()
+		m.fail(err.Error())
 		return
 	}
 	secs := WithSidebarSections(keys.Organize(bindings, prefix, "", m.d.Cfg.Keys.Labels, m.d.Cfg.Keys.ShowMouse), m.multiHost())
-	h := NewHelp(m.theme, secs, false)
+	h := NewHelp(m.theme, withMessages(secs, m.snap.Warnings), false)
 	h.width, h.height = m.width, m.height
 	m.help = &h
 }

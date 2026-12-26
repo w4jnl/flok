@@ -79,6 +79,9 @@ type Snapshot struct {
 	Hosts             []Host `json:"hosts,omitempty"` // remote hosts, in registry order
 	FrontHost         string `json:"front_host,omitempty"`
 	Link              *Link  `json:"link,omitempty"` // the relay link ([link] url), absent without one
+	// Messages are the footer's warnings, most severe first: the keybinds popup, a process of
+	// its own, lists them all. In the file only, never on the relay link.
+	Messages []string `json:"messages,omitempty"`
 }
 
 // Link is the state of the instance's connection to its relay (flok on the phone).

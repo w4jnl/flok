@@ -30,11 +30,16 @@ type HelpModel struct {
 	height     int
 	standalone bool
 	closed     bool
+	title      string // "keybinds", or what else is shown ("host beta")
 }
 
 type helpClosedMsg struct{}
 
 func NewHelp(theme Theme, sections []keys.Section, standalone bool) HelpModel {
+	return HelpModel{theme: theme, rows: helpRows(sections), standalone: standalone, title: "keybinds"}
+}
+
+func helpRows(sections []keys.Section) []helpRow {
 	var rows []helpRow
 	for _, s := range sections {
 		rows = append(rows, helpRow{header: true, section: s.Name})
@@ -46,10 +51,11 @@ func NewHelp(theme Theme, sections []keys.Section, standalone bool) HelpModel {
 			rows = append(rows, helpRow{section: s.Name, key: key, label: b.Label})
 		}
 	}
-	return HelpModel{theme: theme, rows: rows, standalone: standalone}
+	return rows
 }
 
-func (m HelpModel) Init() tea.Cmd { return nil }
+// Init runs in a help of its own process only (the popup): the sidebar's messages are asked for.
+func (m HelpModel) Init() tea.Cmd { return loadMessages }
 
 // visible applies the filter, keeping headers that still have rows.
 func (m HelpModel) visible() []helpRow {
@@ -89,6 +95,8 @@ func (m HelpModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case helpMessagesMsg:
+		m.rows = append(helpRows(withMessages(nil, msg)), m.rows...)
 	case tea.MouseMsg:
 		switch msg.Button {
 		case tea.MouseButtonWheelUp:
@@ -159,7 +167,7 @@ func (m HelpModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *HelpModel) clamp() {
-	max := len(m.visible()) - m.bodyHeight()
+	max := len(m.content()) - m.bodyHeight()
 	if m.offset > max {
 		m.offset = max
 	}
@@ -183,7 +191,7 @@ func (m HelpModel) View() string {
 	t, w := m.theme, m.width
 	plain := lipgloss.NewStyle()
 	dim := lipgloss.NewStyle().Foreground(t.Comment)
-	title := lipgloss.NewStyle().Foreground(t.FG).Bold(true).Render("keybinds")
+	title := lipgloss.NewStyle().Foreground(t.FG).Bold(true).Render(m.title)
 	badge := lipgloss.NewStyle().Foreground(t.BG).Background(t.Purple).Bold(true).Render(" esc close ")
 	lines := []string{joinLR(title, badge, w)}
 	if m.filtering || m.filter != "" {
@@ -195,6 +203,30 @@ func (m HelpModel) View() string {
 	} else {
 		lines = append(lines, pad(dim.Render("press / to filter by command or shortcut"), w, plain))
 	}
+	body := m.bodyHeight()
+	content := m.content()
+	for i := m.offset; i < len(content) && len(lines) < body+2; i++ {
+		lines = append(lines, content[i])
+	}
+	for len(lines) < body+2 {
+		lines = append(lines, strings.Repeat(" ", w))
+	}
+	footer := dim.Render("search ") + lipgloss.NewStyle().Foreground(t.Cyan).Render("/") + dim.Render(" · scroll ") +
+		lipgloss.NewStyle().Foreground(t.FG).Render("j/k/↑↓/pgup/pgdn") + dim.Render(" · close ") +
+		lipgloss.NewStyle().Foreground(t.FG).Render("esc/enter")
+	lines = append(lines, pad(ansi.Truncate(footer, w, ""), w, plain))
+	if len(lines) > m.height { // a pane of a few lines
+		lines = lines[:max(1, m.height)]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// content is the body, one entry per line on screen: headers, and bindings with their key in a
+// column and the label wrapped next to it, or below it where the pane is too narrow for both.
+// Scrolling counts these lines, so the last one can always be reached.
+func (m HelpModel) content() []string {
+	t, w := m.theme, m.width
+	plain := lipgloss.NewStyle()
 	rows := m.visible()
 	keyW := 10
 	for _, r := range rows {
@@ -206,36 +238,38 @@ func (m HelpModel) View() string {
 		keyW = 30
 	}
 	stacked := w < keyW+22
-	body := m.bodyHeight()
-	for i := m.offset; i < len(rows) && len(lines) < body+2; i++ {
-		r := rows[i]
+	labelW, labelStyle := w-keyW-2, lipgloss.NewStyle().Foreground(t.FG)
+	if stacked {
+		labelW, labelStyle = w-2, lipgloss.NewStyle().Foreground(t.Comment)
+	}
+	var out []string
+	for _, r := range rows {
 		if r.header {
-			lines = append(lines, pad(lipgloss.NewStyle().Foreground(t.Purple).Bold(true).Render(r.section), w, plain))
+			out = append(out, pad(lipgloss.NewStyle().Foreground(t.Purple).Bold(true).Render(r.section), w, plain))
 			continue
 		}
-		key := lipgloss.NewStyle().Foreground(t.Pink).Bold(true).Render(ansi.Truncate(r.key, keyW, "…"))
+		keyText := ansi.Truncate(r.key, min(keyW, w), "…")
+		key := lipgloss.NewStyle().Foreground(t.Pink).Bold(true).Render(keyText)
+		label := wrapWords(r.label, labelW, 0)
 		if stacked {
-			lines = append(lines, pad(key, w, plain))
-			if len(lines) < body+2 {
-				lines = append(lines, pad("  "+dim.Render(ansi.Truncate(r.label, w-2, "…")), w, plain))
+			out = append(out, pad(key, w, plain))
+			for _, l := range label {
+				out = append(out, pad("  "+labelStyle.Render(l), w, plain))
 			}
 			continue
 		}
-		gap := keyW - ansi.StringWidth(r.key) + 2
-		if gap < 1 {
-			gap = 1
+		if len(label) == 0 {
+			label = []string{""}
 		}
-		label := ansi.Truncate(r.label, w-keyW-2, "…")
-		lines = append(lines, pad(key+strings.Repeat(" ", gap)+lipgloss.NewStyle().Foreground(t.FG).Render(label), w, plain))
+		for i, l := range label {
+			left, gap := "", keyW+2
+			if i == 0 {
+				left, gap = key, keyW+2-ansi.StringWidth(keyText)
+			}
+			out = append(out, pad(left+strings.Repeat(" ", gap)+labelStyle.Render(l), w, plain))
+		}
 	}
-	for len(lines) < body+2 {
-		lines = append(lines, strings.Repeat(" ", w))
-	}
-	footer := dim.Render("search ") + lipgloss.NewStyle().Foreground(t.Cyan).Render("/") + dim.Render(" · scroll ") +
-		lipgloss.NewStyle().Foreground(t.FG).Render("j/k/↑↓/pgup/pgdn") + dim.Render(" · close ") +
-		lipgloss.NewStyle().Foreground(t.FG).Render("esc/enter")
-	lines = append(lines, pad(ansi.Truncate(footer, w, ""), w, plain))
-	return strings.Join(lines, "\n")
+	return out
 }
 
 // Dump renders the sections as plain text (for `keys --print` and tests).
@@ -248,22 +282,15 @@ func Dump(sections []keys.Section, filter string) string {
 			b.WriteString("\n" + r.section + "\n")
 			continue
 		}
-		b.WriteString("  " + r.key + strings.Repeat(" ", max(1, 26-len(r.key))) + r.label + "\n")
+		b.WriteString("  " + r.key + strings.Repeat(" ", max(1, 26-ansi.StringWidth(r.key))) + r.label + "\n")
 	}
 	return b.String()
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // WithSidebarSections slots the sidebar's own key sections into a help: after the flok
 // bindings (the leading flok sections, when tmux has any), before the tmux tables.
 func WithSidebarSections(secs []keys.Section, multiHost bool) []keys.Section {
-	side := SidebarKeySections(multiHost)
+	side := append(SidebarKeySections(multiHost), SymbolSection())
 	n := 0
 	for n < len(secs) && strings.HasPrefix(secs[n].Name, keys.FlokSection) {
 		n++
@@ -271,6 +298,28 @@ func WithSidebarSections(secs []keys.Section, multiHost bool) []keys.Section {
 	out := append([]keys.Section{}, secs[:n]...)
 	out = append(out, side...)
 	return append(out, secs[n:]...)
+}
+
+// SymbolSection explains the signs the sidebar uses.
+func SymbolSection() keys.Section {
+	row := func(k, l string) keys.Binding { return keys.Binding{Key: k, Label: l} }
+	return keys.Section{Name: "symbols", Bindings: []keys.Binding{
+		row(strings.Join(spinnerFrames, ""), "working"),
+		row("●", "waits for you: a permission, a question"),
+		row("✓", "done, not looked at yet"),
+		row("○", "idle"),
+		row("◍", "answered, background work still runs"),
+		row("◌", "no state known yet; a host: connecting"),
+		row("✗", "a host out of reach (the row says why)"),
+		row("stale · ?", "as last seen: the host is not connected right now"),
+		row("▶", "the server, session and agent in front of you"),
+		row("›", "the cursor"),
+		row("~", "before a name: no hooks, read from the screen (flok install)"),
+		row("•", "on the rail: something you have not seen"),
+		row("!", "on the rail: a message, widen the sidebar to read it"),
+		row("+N ↑ ↓", "rows scrolled out of view, orange when one waits for you"),
+		row("⇄ · –", "the relay link (the phone): connected, away or refused by colour · switched off"),
+	}}
 }
 
 // SidebarKeySections describes the sidebar's own keys for the help overlay (the rest of it
