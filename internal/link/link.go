@@ -16,9 +16,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/w4jnl/flok/internal/feed"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +26,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/w4jnl/flok/internal/answer"
+	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/link/tunnel"
 	"github.com/w4jnl/flok/internal/link/wire"
 	"github.com/w4jnl/flok/internal/snapshot"
@@ -117,6 +118,8 @@ type Client struct {
 	off     bool               // switched off: no connection, nothing queued
 	flip    chan struct{}      // SetOff changed off
 	abort   context.CancelFunc // ends a dial in progress (SetOff), nil between dials
+	resync  context.CancelFunc // ends the connection that is up, nil without one
+	behind  bool               // it was ended because the queue ran over
 }
 
 // AdminHeader carries an admin token on the plain link, next to the instance's own in
@@ -433,13 +436,32 @@ func (c *Client) Ack(id, errText string) {
 	c.kick()
 }
 
-// trim bounds the queue (a relay that is gone for a day must not grow it without end): the
-// oldest events go first, acks for answers nobody waits for any more are no loss either.
+// maxQueue bounds the frames waiting to go out (a relay that is gone for a day must not grow the
+// queue without end).
+const maxQueue = 256
+
+// trim bounds the queue: feed frames go first (every subscription ends with its connection and
+// starts its feed over), then the oldest events; acks for answers nobody waits for any more are no
+// loss either. A relay that is linked and does not keep up would miss what is dropped, a
+// line of a feed for good, so that connection ends and the next one starts from scratch. The
+// caller holds c.mu.
 func (c *Client) trim() {
-	const max = 256
-	if n := len(c.queue); n > max {
-		c.queue = append([]wire.Frame(nil), c.queue[n-max:]...)
+	if len(c.queue) <= maxQueue {
+		return
 	}
+	c.dropFeedsLocked()
+	if n := len(c.queue); n > maxQueue {
+		c.queue = append([]wire.Frame(nil), c.queue[n-maxQueue:]...)
+	}
+	if c.resync != nil {
+		c.behind = true
+		c.resync()
+	}
+}
+
+// dropFeedsLocked takes the feed frames out of the queue; the caller holds c.mu.
+func (c *Client) dropFeedsLocked() {
+	c.queue = slices.DeleteFunc(c.queue, func(f wire.Frame) bool { return f.Type == wire.TypeFeed })
 }
 
 func (c *Client) kick() {
@@ -474,6 +496,16 @@ func (c *Client) deliver(m Msg) {
 	}
 }
 
+// command hands the sidebar a command. It waits for room instead of dropping: a lost
+// subscription would leave the phone without a screen, a lost answer without a word. A sidebar that
+// stops reading altogether stalls the link, and the relay ends that.
+func (c *Client) command(ctx context.Context, cmd Command) {
+	select {
+	case c.msgs <- Msg{Command: &cmd}:
+	case <-ctx.Done():
+	}
+}
+
 func backoff(attempt int, max time.Duration) time.Duration {
 	if attempt > 10 {
 		attempt = 10
@@ -504,7 +536,12 @@ func (c *Client) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		c.deliver(Msg{Command: &Command{Kind: "reset"}})
+		c.command(ctx, Command{Kind: "reset"})
+		c.mu.Lock()
+		if c.behind {
+			st, detail, c.behind = Unreachable, "the relay did not keep up, linking again", false
+		}
+		c.mu.Unlock()
 		if c.isOff() {
 			attempt = 0
 			continue
@@ -598,7 +635,14 @@ func (c *Client) session(ctx context.Context) (State, string) {
 		c.snap = c.lastAll
 	}
 	c.status.Compressed = fr.deflated
+	c.dropFeedsLocked() // of subscriptions the last connection had
+	c.resync = stop
 	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.resync = nil
+		c.mu.Unlock()
+	}()
 	c.kick()
 	c.set(Connected, "", time.Time{})
 
@@ -622,27 +666,27 @@ func (c *Client) session(ctx context.Context) (State, string) {
 			switch f.Type {
 			case wire.TypeAnswer:
 				if f.Answer != nil {
-					c.deliver(Msg{Command: &Command{ID: f.ID, Kind: "answer", Answer: *f.Answer, Pane: f.Answer.Pane}})
+					c.command(sctx, Command{ID: f.ID, Kind: "answer", Answer: *f.Answer, Pane: f.Answer.Pane})
 				}
 			case wire.TypeSeen:
 				if f.Pane != "" {
-					c.deliver(Msg{Command: &Command{ID: f.ID, Kind: "seen", Pane: f.Pane}})
+					c.command(sctx, Command{ID: f.ID, Kind: "seen", Pane: f.Pane})
 				}
 			case wire.TypeSubscribe:
 				if f.Pane != "" {
-					c.deliver(Msg{Command: &Command{Kind: "subscribe", Pane: f.Pane, On: f.On}})
+					c.command(sctx, Command{Kind: "subscribe", Pane: f.Pane, On: f.On})
 				}
 			case wire.TypePhone:
 				if f.ID != "" && (f.Phone != nil || f.Error != "") {
-					c.deliver(Msg{Command: &Command{ID: f.ID, Kind: "phone", Phone: f.Phone, Error: f.Error}})
+					c.command(sctx, Command{ID: f.ID, Kind: "phone", Phone: f.Phone, Error: f.Error})
 				}
 			case wire.TypeEnroll:
 				if f.ID != "" && (f.Enroll != nil || f.Error != "") {
-					c.deliver(Msg{Command: &Command{ID: f.ID, Kind: "enroll", Enroll: f.Enroll, Error: f.Error}})
+					c.command(sctx, Command{ID: f.ID, Kind: "enroll", Enroll: f.Enroll, Error: f.Error})
 				}
 			case wire.TypeTenant:
 				if f.ID != "" && (f.Tenant != nil || f.Error != "") {
-					c.deliver(Msg{Command: &Command{ID: f.ID, Kind: "tenant", Tenant: f.Tenant, Error: f.Error}})
+					c.command(sctx, Command{ID: f.ID, Kind: "tenant", Tenant: f.Tenant, Error: f.Error})
 				}
 			case wire.TypeError:
 				c.cfg.Logf("link: relay says: %s", f.Error)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/w4jnl/flok/internal/feed"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/w4jnl/flok/internal/agent"
 	"github.com/w4jnl/flok/internal/answer"
+	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/link/wire"
 	"github.com/w4jnl/flok/internal/snapshot"
 )
@@ -46,7 +46,6 @@ func TestNormalizeURL(t *testing.T) {
 // deflates when deflate says so (a relay before compression does not).
 type relay struct {
 	mu      sync.Mutex
-	frames  []wire.Frame
 	conns   int
 	tokens  []string
 	admins  []string // the upgrades' X-Flok-Admin header
@@ -327,5 +326,76 @@ func TestLinkSwitchedOffWhileDialling(t *testing.T) {
 	waitMsg(t, c, func(m Msg) bool { return m.Status != nil && m.Status.State == Off })
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("switching off took %v while a dial hung", d)
+	}
+}
+
+// A relay that reads nothing any more: when the queue runs over, the connection ends and the next
+// one starts from scratch, without the feed frames whose subscriptions went with the old one.
+func TestLinkStartsOverWhenTheQueueRunsOver(t *testing.T) {
+	r := newRelay(t, false)
+	c := New(Config{URL: r.srv.URL, Name: "home", BackoffMax: 50 * time.Millisecond})
+	c.Start()
+	defer c.Close()
+	r.next(t, wire.TypeHello)
+	waitMsg(t, c, func(m Msg) bool { return m.Status != nil && m.Status.State == Connected })
+	c.mu.Lock() // what a stuck write leaves behind: a queue nobody takes from
+	for i := range maxQueue + 5 {
+		typ := wire.TypeFeed
+		if i%2 == 0 {
+			typ = wire.TypeEvent
+		}
+		c.queue = append(c.queue, wire.Frame{Type: typ, Event: &wire.Event{Pane: "%1"}})
+	}
+	c.trim()
+	for _, f := range c.queue {
+		if f.Type == wire.TypeFeed {
+			t.Error("a feed frame stayed")
+			break
+		}
+	}
+	c.mu.Unlock()
+	waitMsg(t, c, func(m Msg) bool { return m.Command != nil && m.Command.Kind == "reset" })
+	m := waitMsg(t, c, func(m Msg) bool { return m.Status != nil && m.Status.State == Unreachable })
+	if !strings.Contains(m.Status.Detail, "did not keep up") {
+		t.Fatalf("detail: %q", m.Status.Detail)
+	}
+	r.next(t, wire.TypeHello)
+	r.next(t, wire.TypeEvent)
+}
+
+// Commands wait for a sidebar that is busy: none is dropped, however many come at once.
+func TestLinkDropsNoCommand(t *testing.T) {
+	r := newRelay(t, false)
+	c := New(Config{URL: r.srv.URL, Name: "home"})
+	c.Start()
+	defer c.Close()
+	r.next(t, wire.TypeHello)
+	const n = 200
+	for i := range n {
+		r.send(t, wire.Frame{Type: wire.TypeSubscribe, Pane: fmt.Sprintf("%%%d", i), On: true})
+	}
+	time.Sleep(100 * time.Millisecond) // the sidebar is elsewhere
+	for i := range n {
+		m := waitMsg(t, c, func(m Msg) bool { return m.Command != nil })
+		if want := fmt.Sprintf("%%%d", i); m.Command.Pane != want {
+			t.Fatalf("command %d is for %s", i, m.Command.Pane)
+		}
+	}
+}
+
+// Why the relay refused, in full, when it was too long for the close frame.
+func TestLinkTakesALongRefusal(t *testing.T) {
+	r := newRelay(t, false)
+	c := New(Config{URL: r.srv.URL, Name: "home"})
+	c.Start()
+	defer c.Close()
+	r.next(t, wire.TypeHello)
+	long := strings.Repeat("another flok has this name ", 8)
+	r.send(t, wire.Frame{Type: wire.TypeError, Error: long})
+	r.mu.Lock()
+	go r.conn.Close(websocket.StatusPolicyViolation, "another…")
+	r.mu.Unlock()
+	if m := waitMsg(t, c, func(m Msg) bool { return m.Status != nil && m.Status.State == Refused }); !strings.Contains(m.Status.Detail, long) {
+		t.Fatalf("detail: %q", m.Status.Detail)
 	}
 }
