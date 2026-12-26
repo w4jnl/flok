@@ -33,14 +33,17 @@ One binary, several roles selected by subcommand (`internal/cli/root.go`):
   stays silent while served, and ends on stdin EOF. `remote.Manager` is the local end: one
   goroutine per enabled host, `full` over `serve`, `plain` driving `tmux.Remote` (ssh + quoted
   tmux command) with a per-host store under `$FLOK_STATE/hosts/<name>/`; states and backoff in
-  `internal/remote/ssh.go`. ssh argv is always exec'd, never a shell; remote strings come from
+  `internal/remote/ssh.go`. a frame to a host may be `proto.MaxAnswerLine` long when its serve says `big-frames` (an answer's files), `MaxLine` otherwise, and the sender checks first; the attach loop leaves its client's tty in the host's tmux as `@flok-client-<id>` (`remote.ClientOption`), so jumps move that client and not another one attached there; ssh argv is always exec'd, never a shell; remote strings come from
   `hosts.Validate`-checked fields through `tmux.ShellQuote`.
 - `flok _attach-loop --host <name>` (`launcher.AttachLoopHost`) runs in a host's parked outer
   window `flok-host-<name>` and keeps `ssh -t … tmux attach` alive; `internal/ui/hosts.go` is the
   sidebar's side: `hosts.json` changes (store watcher) → `applyHosts` → `remote.Manager.Apply`
   plus `launcher.EnsureHostPane`/`KillHostPane`; manager messages → `onRemote`; `refederate`
   joins the local merge and the hosts' views (`m.fed` published, `m.snap` rendered with the
-  front host's sessions); `swapCmd` swaps a host's parked pane with the one next to the sidebar
+  front host's sessions); a host that goes out of reach keeps its last view for `lostKeep` (10 min), its
+  agents marked `Stale` in the panel, snapshot.json and on the phone (`hostView.current`,
+  `keepsView`; dropped at once when its tmux is gone or it needs the user), and `notePush` keeps
+  their states, so a reconnect repeats nothing and announces what finished meanwhile; `swapCmd` (`ui/swap.go`) swaps a host's parked pane with the one next to the sidebar
   (`swap-pane`, zoom preserved) and records `right_pane`/`front_host` in runtime.json; `gotoCmd`
   swaps first when the target host is not in front. Swaps move panes between the windows named
   after the hosts, so a host's pane soon sits in another host's window: work panes are always
@@ -152,8 +155,8 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   flock per pane). `Agent.Cwd`, and with it the row name, is the directory the session started
   in (taken at SessionStart, the first event, or a new session id), never a later hook's cwd
   (Claude's Bash tool keeps a `cd`); the merge pins a hook-less pane's first path the same way
-  (`track.cwd`). Names the user chose with `n` live in `names.json` (`Store.LoadNames`/`SetName`,
-  keyed by pane ref) and are laid over the federated agents in `ui.applyNames`. `done` is only produced when the pane is not focused; `focused` is a lazy
+  (`track.cwd`). Names the user chose with `n` live in `names.json` (`Store.TieNames`/`SetName`,
+  keyed by pane ref and tied to the tmux server they were given on, since pane ids start over with it) and are laid over the federated agents in `ui.applyNames`. `done` is only produced when the pane is not focused; `focused` is a lazy
   callback because it costs a tmux call.
 - `internal/merge/merge.go` is the authority merge. For panes with `HasHooks` the hook record
   wins, with narrow escape hatches keyed on title/screen history kept in the per-pane `track`
@@ -418,6 +421,9 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   `onNotesImported` moves the cursor or logs to events.log once; a refused claim is a footer
   warning. m2 (a fake `nt` on PATH) and m10 (the claim, the report frame, the sidebar's import)
   cover it.
+- What the footer says is in `ui/warnings.go`: a poll's error goes with the next good poll, an
+  action's stays six seconds or until the next key, warnings are sorted by severity and all of them are in
+  the help (`snapshot.json` `messages`, in the file only).
 - `internal/ui/model.go` drives three independent poll cadences from config (`poll_ms` for the
   tmux snapshot, `registry_poll_ms`, `screen_poll_ms`) plus an fsnotify watch on the store so
   hook writes re-render immediately. CPU rules that are easy to undo by accident: an unchanged
