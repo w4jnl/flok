@@ -12,6 +12,9 @@ void setMenuItemTitleIcon(const char *title, const void *bytes, int length);
 void setTitleRuns(const char **texts, const double *rgb, const double *rgbLight, int n);
 void setTemplateIconSized(const void *bytes, int length, double points, const double *rgb, const double *rgbLight);
 void refreshIconAppearance(void);
+void setAccessibilityLabel(const char *label);
+void refreshMotion(void);
+int reduceMotion(void);
 */
 import "C"
 
@@ -47,6 +50,17 @@ func setTemplateIcon(png []byte, pts int, color string) {
 
 // refreshIconAppearance re-tints the icon if the menu bar changed between light and dark.
 func refreshIconAppearance() { C.refreshIconAppearance() }
+
+// setAccessibilityLabel is what VoiceOver reads for the status item, whose title is glyphs.
+func setAccessibilityLabel(label string) {
+	cl := C.CString(label)
+	defer C.free(unsafe.Pointer(cl))
+	C.setAccessibilityLabel(cl)
+}
+
+// refreshMotion asks macOS for its Reduce Motion setting; reduceMotion is the last answer.
+func refreshMotion()     { C.refreshMotion() }
+func reduceMotion() bool { return C.reduceMotion() != 0 }
 
 // setColoredTitle pushes the title as coloured runs (see title_darwin.m); a run whose colour
 // token is unknown or empty uses the system label colour.

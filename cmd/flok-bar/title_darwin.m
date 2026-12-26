@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 
 // flok-bar's AppKit extras on top of fyne/systray, which only offers a plain-string title and a
@@ -110,6 +111,23 @@ void refreshIconAppearance(void) {
   });
 }
 
+// setAccessibilityLabel names the status item for VoiceOver.
+void setAccessibilityLabel(const char *label) {
+  NSString *l = [NSString stringWithUTF8String:label];
+  dispatch_async(dispatch_get_main_queue(), ^{ flokStatusItem().button.accessibilityLabel = l; });
+}
+
+// The Reduce Motion setting, read on the main thread and kept for the loops that ask on theirs.
+static atomic_int motionReduced;
+
+void refreshMotion(void) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    atomic_store(&motionReduced, NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 1 : 0);
+  });
+}
+
+int reduceMotion(void) { return atomic_load(&motionReduced); }
+
 // debugDumpMenu prints every item of the status menu with its image state to stderr
 // (FLOK_BAR_DEBUG=1), for checking the menu without opening it.
 void debugDumpMenu(void) {
@@ -117,7 +135,7 @@ void debugDumpMenu(void) {
     NSMenu *menu = flokMenu();
     if (menu == nil) { fprintf(stderr, "flok-bar debug: no menu via KVC\n"); return; }
     NSStatusItem *item = flokStatusItem();
-    if (item != nil) fprintf(stderr, "flok-bar debug: status title=%s\n", item.button.title.UTF8String);
+    if (item != nil) fprintf(stderr, "flok-bar debug: status title=%s label=%s\n", item.button.title.UTF8String, item.button.accessibilityLabel.UTF8String);
     for (NSMenuItem *it in menu.itemArray) {
       fprintf(stderr, "flok-bar debug: tag=%ld hidden=%d enabled=%d checked=%d title=%s image=%s attributed=%d\n",
               (long)it.tag, it.hidden, it.enabled, it.state == NSControlStateValueOn, it.title.UTF8String, it.image ? "yes" : "nil", it.attributedTitle != nil);

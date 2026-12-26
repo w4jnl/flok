@@ -310,7 +310,9 @@ func runDoctor(cfg config.Config) int {
 	} else if cfg.Bar.Enabled {
 		if path, err := launcher.BarBinary(bin); err != nil {
 			add("warn", "[bar] enabled but flok-bar not found next to %s or on PATH", bin)
-		} else if pid, running := launcher.BarRunning(); running {
+		} else if pid, running := launcher.BarRunning(); running && pid == 0 {
+			add("warn", "menu bar: flok-bar running, but its pid is not known (`flok down` cannot end it; quit it from its menu)")
+		} else if running {
 			add("ok", "menu bar: flok-bar running (pid %d, %s)", pid, path)
 		} else {
 			add("ok", "menu bar: flok-bar at %s (starts with `flok up`)", path)

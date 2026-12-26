@@ -1,6 +1,8 @@
 package bar
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,17 +45,23 @@ func TestTitleHeaderRows(t *testing.T) {
 	for _, r := range rows {
 		order += r.PaneID
 	}
-	if order != "%2%3%1%4" {
+	if order != "%1%2%3%4" { // the sidebar's: 1-9 mean the same agent in both
 		t.Fatalf("order %s", order)
 	}
-	if rows[0].Label != "mwrelay · claude" || rows[0].Detail != "perm:Bash" || !rows[0].Attention {
-		t.Fatalf("blocked row %+v", rows[0])
+	if rows[1].Label != "mwrelay · claude" || rows[1].Detail != "perm:Bash" || !rows[1].Attention {
+		t.Fatalf("blocked row %+v", rows[1])
 	}
-	if rows[1].Detail != "done · 2" || rows[2].Detail != "Bash 0:42" || rows[3].Detail != "idle" || rows[3].Attention {
+	if rows[2].Detail != "done · 2" || rows[0].Detail != "Bash 0:42" || rows[3].Detail != "idle" || rows[3].Attention {
 		t.Fatalf("rows %+v", rows)
 	}
 	if len(Rows(s, now, 2)) != 2 {
 		t.Fatal("max rows")
+	}
+	if got := MoreAgents(s, 1); got != "+3 more · 2 waiting" {
+		t.Fatalf("more %q", got)
+	}
+	if MoreAgents(s, 4) != "" || MoreAgents(s, 3) != "+1 more" {
+		t.Fatalf("more %q", MoreAgents(s, 3))
 	}
 }
 
@@ -77,7 +85,7 @@ func TestRemoteHostsInTheDropdown(t *testing.T) {
 		t.Fatalf("header %q", got)
 	}
 	rows := Rows(s, now, 0)
-	if rows[0].PaneID != "beta:%1" || rows[0].Label != "api · claude @beta" || rows[1].PaneID != "%1" || rows[1].Label != "flok · claude" {
+	if rows[1].PaneID != "beta:%1" || rows[1].Label != "api · claude @beta" || rows[1].Detail != "question" || rows[0].PaneID != "%1" || rows[0].Label != "flok · claude" {
 		t.Fatalf("rows %+v", rows)
 	}
 	hosts := HostRows(s)
@@ -86,6 +94,14 @@ func TestRemoteHostsInTheDropdown(t *testing.T) {
 		hosts[2].Label != "gamma · plain · needs auth" || hosts[3].Label != "delta · plain · off" || hosts[3].Front || hosts[4].Label != "eps · full · old flok" || hosts[5].Label != "zeta · plain · no tmux server" {
 		t.Fatalf("host rows %+v", hosts)
 	}
+	if got := MoreHosts(hosts, 1); got != "+5 more · 1 waiting" || MoreHosts(hosts, 6) != "" {
+		t.Fatalf("more hosts %q", got)
+	}
+	s.Hosts[0].State = "unreachable" // the last that was heard of beta's agent, marked as such
+	if rows = Rows(s, now, 0); rows[1].Detail != "question · lost" || rows[0].Detail != "idle" {
+		t.Fatalf("lost host %+v", rows)
+	}
+	s.Hosts[0].State = "connected"
 	// local in front, with an agent waiting there
 	s.FrontHost, s.Hosts[0].Front = "", false
 	s.Agents[0].State, s.Agents[0].Unseen = agent.Done, 1
@@ -184,5 +200,25 @@ func TestLinkRow(t *testing.T) {
 		if !shown || title != c.title || tip != c.tip || checked != c.checked {
 			t.Errorf("%s: %q %q checked=%v shown=%v", c.st, title, tip, checked, shown)
 		}
+	}
+}
+
+func TestFailureAndSpoken(t *testing.T) {
+	exit := errors.New("exit status 1")
+	if got := Failure("\nflok: pane %9 not found\nmore\n", exit); got != "⚠ pane %9 not found" {
+		t.Fatalf("%q", got)
+	}
+	if got := Failure("", exit); got != "⚠ exit status 1" {
+		t.Fatalf("%q", got)
+	}
+	if got := []rune(Failure(strings.Repeat("ü", 200), exit)); len(got) != 82 || got[81] != '…' {
+		t.Fatalf("%d runes", len(got))
+	}
+	s := snapshot.Snapshot{KeepAwake: true, Agents: []snapshot.Agent{{State: agent.Blocked}, {State: agent.Working}}}
+	if got := Spoken(s, snapshot.Fresh); got != "flok, 1 agent waiting for you, keeping the Mac awake" {
+		t.Fatalf("%q", got)
+	}
+	if got := Spoken(s, snapshot.Gone); got != "flok not running" {
+		t.Fatalf("%q", got)
 	}
 }
