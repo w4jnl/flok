@@ -1,35 +1,61 @@
-// One agent: its state, its live screen, and the keys to answer it; a reply typed, dictated
-// (hold the microphone) or with a picture attached.
+// One agent: its state, its feed or live screen, and the keys to answer it; a permission it asks
+// for with Approve and Deny; a reply typed, dictated or with pictures. What is written is kept
+// per agent (Drafts) until the agent has it. Every answer says what was on screen when it was
+// given (AnswerExpect): the buttons take it as they are drawn, not when they are handled.
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct AgentView: View {
     let target: Target
+    /// Back to the list: the stack's path on a phone, the split view's selection on an iPad.
+    var onBack: () -> Void = {}
     @Environment(Relay.self) private var relay
     @Environment(Settings.self) private var settings
     @Environment(LockGate.self) private var lock
     @Environment(\.verticalSizeClass) private var vClass
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var phase
-    @State private var input = ""
+    @Environment(\.openURL) private var openURL
     @State private var notice: String?
-    @State private var confirmInterrupt = false
+    @State private var failure: SendFailure? // of a key or a form; a draft carries its own
+    @State private var ask: Ask?
     @State private var inputChoice: Bool? // the user's show/hide of the bottom; nil = the orientation's default
-    @State private var attachments: [AttachedFile] = []
+    @State private var askedAtOpen: Bool? // it waited for a permission when it was opened: its screen, then
+    @State private var paneThisVisit: AgentPane?
     @State private var showPhotos = false
     @State private var showCamera = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var voice = Voice()
     @State private var voiceBase = "" // what the field held before the microphone was pressed
     @State private var showVoiceLanguages = false // Settings › Voice › Languages, from the mic's menu
-    @State private var showForm = false // the agent's question form, filled in natively
+    @State private var form: OpenForm? // the agent's question form, filled in natively
     @State private var clipboardHasImage = UIPasteboard.general.hasImages // shows the paste button
-    /// The user's feed/screen switch, remembered per agent (Settings); nil = the default below.
-    private var paneChoice: AgentPane? { settings.pane(for: target.key).flatMap(AgentPane.init(rawValue:)) }
     @FocusState private var typing: Bool
 
+    /// A question before something is sent, with what the user saw when they asked for it.
+    private struct Ask {
+        enum What {
+            case interrupt
+            case escape
+            case send(SendCheck)
+        }
+        var what: What
+        var seen: AnswerExpect?
+    }
+
+    private struct OpenForm: Identifiable {
+        let id = UUID()
+        var name: String
+        var form: QuestionForm
+        var seen: AnswerExpect
+    }
+
     private var found: (InstanceState, Agent)? { relay.agent(target) }
+    private var seen: AnswerExpect? { found.map { AnswerExpect($0.1) } }
+    private var name: String { found?.1.name ?? relay.names[target] ?? "Agent" }
+    private var draft: Draft { relay.drafts[target] }
+    private var isLive: Bool { found.map { relay.isLive($0.0, $0.1) } ?? false }
     /// Landscape on a phone: little height, so the chrome shrinks to two thin strips.
     private var compact: Bool { vClass == .compact }
     private var inputShown: Bool { inputChoice ?? !compact }
@@ -38,100 +64,69 @@ struct AgentView: View {
     /// agent has none (a note alone: Copilot, no hooks, a plain-mode host). Without one the
     /// screen is all there is, and the switch stays out of the way.
     private var hasFeed: Bool { (found?.0.sendsFeed ?? false) && relay.feeds[target]?.empty != true }
-    /// What fills the middle: the user's switch, else the feed, unless the setting says the
-    /// screen or there is no feed.
     private var shownPane: AgentPane {
-        if !hasFeed { return .screen }
-        if let paneChoice { return paneChoice }
-        return settings.openOnScreen ? .screen : .feed
+        PaneChooser.pick(hasFeed: hasFeed, thisVisit: paneThisVisit, askedAtOpen: askedAtOpen ?? (found?.1.asksPermission ?? false),
+                         remembered: settings.pane(for: target.key).flatMap(AgentPane.init(rawValue:)), openOnScreen: settings.openOnScreen)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let seen = seen // as drawn: what every button below says it answers
+        let presence = relay.presence(target)
+        return VStack(spacing: 0) {
             if compact {
-                compactBar
+                compactBar(seen)
             } else {
                 header
             }
             Divider()
-            if let (inst, a) = found, a.asksForm {
-                formBanner(inst, a)
+            ConnectionStripView()
+            if presence == .here || presence == .loading {
+                if let (inst, a) = found, let prompt = PermissionPrompt(a) {
+                    PermissionBanner(prompt: prompt, reachable: isLive, compact: compact) { keys in await send(keys: keys, seen: prompt.expect, quiet: true) }
+                        .id(prompt.expect)
+                    if !isLive, relay.live { unreachable(inst, a) }
+                    Divider()
+                } else if let (inst, a) = found, a.asksForm {
+                    formBanner(inst, a)
+                    Divider()
+                }
+                switch shownPane {
+                case .feed:
+                    FeedView(state: relay.feeds[target]) { typing = false } // a tap puts the keyboard away
+                case .screen:
+                    ScreenView(text: relay.screens[target], fontSize: settings.fontSize, wrap: settings.wrapLines, onZoom: { settings.fontSize = $0 })
+                        .onTapGesture { typing = false }
+                }
                 Divider()
-            }
-            switch shownPane {
-            case .feed:
-                FeedView(state: relay.feeds[target]) { typing = false } // a tap puts the keyboard away
-            case .screen:
-                ScreenView(text: relay.screens[target], fontSize: settings.fontSize, wrap: settings.wrapLines, onZoom: { settings.fontSize = $0 })
-                    .onTapGesture { typing = false }
-            }
-            Divider()
-            if inputShown {
-                // The keys get the whole row and the controls sit in the reply row, each in its
-                // own place: nothing floats over anything (the keyboard's own toolbar did, over
-                // the send button, on iOS 26 and later).
-                KeyBar(form: found?.1.asksForm ?? false) { key in Task { await send(text: key.text, keys: key.keys) } }
-                    .clipped()
-                if attachments.count == 1, let f = attachments.first {
-                    AttachmentChip(file: f) { attachments.removeAll() }
-                        .padding(.horizontal, 10)
-                } else if !attachments.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(Array(attachments.enumerated()), id: \.offset) { i, f in
-                                AttachmentChip(file: f) { attachments.remove(at: i) }.frame(width: 230)
+                bottom(seen)
+                    .confirmationDialog(askTitle, isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), titleVisibility: .visible, presenting: ask) { q in
+                        switch q.what {
+                        case .interrupt: Button("Interrupt", role: .destructive) { Task { await send(keys: ["C-c"], seen: q.seen) } }
+                        case .escape: Button("Send Esc", role: .destructive) { Task { await send(keys: ["Escape"], seen: q.seen) } }
+                        case .send(let check):
+                            Button("Send anyway", role: .destructive) {
+                                var force = false
+                                if case .permission = check { force = true }
+                                Task { await deliver(seen: q.seen, force: force) }
                             }
                         }
-                        .padding(.horizontal, 10)
+                    } message: { q in
+                        if case .send(let check) = q.what, !check.detail.isEmpty { Text(check.detail) }
                     }
-                }
-                HStack(spacing: 6) {
-                    BounceButton { inputChoice = false; typing = false } label: { Image(systemName: "chevron.down").fontWeight(.semibold) }
-                        .accessibilityLabel("Hide the keys and the reply field")
-                    TextField(voice.listening ? "listening…" : "type a reply, Enter sends it", text: $input, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                        .lineLimit(1...5)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .focused($typing)
-                        .onSubmit { Task { await sendInput() } }
-                    if typing {
-                        BounceButton(look: .tinted) { typing = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
-                            .accessibilityLabel("Hide the keyboard")
-                    } else {
-                        if takesFiles, clipboardHasImage { pasteButton }
-                        attachMenu
-                        VoiceButton(voice: voice, language: settings.voiceLocale, languages: VoiceLanguages.offered(chosen: settings.voiceLanguages, current: settings.voiceLocale),
-                                    onTap: voiceTap, onPick: voicePick, onMore: { showVoiceLanguages = true })
-                    }
-                    BounceButton(look: .prominent, firm: true) { Task { await sendInput() } } label: { Image(systemName: "paperplane.fill") }
-                        .disabled(input.isEmpty && attachments.isEmpty)
-                }
-                .padding(.horizontal, 10).padding(.vertical, compact ? 4 : 8)
             } else {
-                HStack {
-                    if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
-                    Spacer()
-                    BounceButton { inputChoice = true } label: { Label("Keys", systemImage: "chevron.up").labelStyle(.iconOnly) }
-                        .accessibilityLabel("Show the keys")
-                }
-                .padding(.horizontal, 12).padding(.vertical, 4)
-            }
-            if inputShown, let notice {
-                Text(notice).font(.footnote).foregroundStyle(.secondary).padding(.bottom, 4)
+                GoneView(presence: presence, draft: draft.text, onBack: onBack)
             }
         }
-        .navigationTitle(found?.1.name ?? target.pane)
+        .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(compact ? .hidden : .visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { textMenu }
-            ToolbarItem(placement: .topBarTrailing) { actionMenu }
+            if found != nil {
+                ToolbarItem(placement: .topBarTrailing) { textMenu }
+                ToolbarItem(placement: .topBarTrailing) { actionMenu(seen) }
+            }
         }
-        .confirmationDialog("Send Ctrl-C to \(found?.1.name ?? "the agent")?", isPresented: $confirmInterrupt, titleVisibility: .visible) {
-            Button("Interrupt", role: .destructive) { Task { await send(keys: ["C-c"]) } }
-        }
-        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: max(1, AttachedFile.maxCount - attachments.count), matching: .images)
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: max(1, AttachedFile.maxCount - draft.files.count), matching: .images)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
@@ -140,23 +135,25 @@ struct AgentView: View {
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { image in
                 showCamera = false
-                if let image { attach(image, name: "photo") }
+                if let image { attach(AttachedFile.image(image, name: "photo")) }
             }
             .ignoresSafeArea()
         }
         .sheet(isPresented: $showVoiceLanguages) { NavigationStack { VoiceLanguagesView() } }
-        .sheet(isPresented: $showForm) {
-            if let (_, a) = found, let form = a.form {
-                QuestionFormView(agentName: a.name, form: form) { body in await submitForm(body) }
-            }
+        .sheet(item: $form) { f in
+            QuestionFormView(agentName: f.name, form: f.form) { body in await submitForm(body, seen: f.seen) }
         }
         .task(id: target) {
             relay.subscribe(target)
+            Notifications.shared.opened(target)
             await seenIfUnseen()
         }
         .onDisappear {
             relay.unsubscribe(target)
             voice.cancel()
+        }
+        .onChange(of: found != nil, initial: true) { _, here in
+            if here, askedAtOpen == nil { askedAtOpen = found?.1.asksPermission }
         }
         // Looking at the agent here is looking at it: as focusing its pane in tmux, it is marked
         // seen when it opens, when it finishes while open, and when the app comes back to it;
@@ -176,57 +173,198 @@ struct AgentView: View {
         // the question was answered elsewhere (on the Mac, with the keys) or replaced by another:
         // the sheet's copy is stale, so it goes, with a word
         .onChange(of: found?.1.form) { old, new in
-            if showForm, old != nil, new != old {
-                showForm = false
-                flash(new == nil ? "the question was answered elsewhere" : "the agent asks something else now")
+            if form != nil, old != nil, new != old {
+                form = nil
+                flash(new == nil ? "the question is answered" : "the agent asks something else now")
             }
         }
-        .onChange(of: voice.live) { _, live in if voice.listening { input = voiceBase + live } } // the words as they come
+        .onChange(of: voice.live) { _, live in if voice.listening { write(voiceBase + live) } } // the words as they come
     }
+
+    // MARK: the bottom: keys, reply, what went wrong
+
+    @ViewBuilder private func bottom(_ seen: AnswerExpect?) -> some View {
+        if let failure { FailureBar(failure: failure) { self.failure = nil } }
+        if let f = draft.failure {
+            FailureBar(failure: f, retry: { trySend(seen) }) { relay.drafts[target].failure = nil }
+        }
+        if let e = voice.lastError { voiceBar(e) }
+        if inputShown {
+            // The keys and the controls each have a place of their own: nothing floats over
+            // anything (the keyboard's own toolbar did, over the send button, on iOS 26 and later).
+            HStack(spacing: 0) {
+                KeyBar(form: found?.1.asksForm ?? false) { key in press(key, seen: seen) }.clipped()
+                BounceButton { inputChoice = false; typing = false } label: { Image(systemName: "chevron.down").fontWeight(.semibold) }
+                    .accessibilityLabel("Hide the keys and the reply field")
+                    .padding(.trailing, 6)
+            }
+            attachmentRow
+            Group {
+                if typeSize.isAccessibilitySize { // large text: the field needs the width for itself
+                    VStack(spacing: 6) {
+                        field(seen)
+                        HStack(spacing: 6) { Spacer(); controls(seen) }
+                    }
+                } else {
+                    HStack(alignment: .bottom, spacing: 6) {
+                        field(seen)
+                        controls(seen)
+                    }
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, compact ? 2 : 6)
+            .frame(maxWidth: 760)
+            if let notice {
+                Text(notice).font(.footnote).foregroundStyle(.secondary).padding(.bottom, 4)
+            }
+        } else {
+            HStack {
+                if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                Spacer()
+                BounceButton { inputChoice = true } label: { Image(systemName: "chevron.up").fontWeight(.semibold) }
+                    .accessibilityLabel("Show the keys and the reply field")
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private var placeholder: String {
+        switch voice.phase {
+        case .starting: "one moment…"
+        case .downloading: "downloading the language…"
+        case .listening: "listening…"
+        case .finishing, .cleaning: "tidying up…"
+        case .idle: "type a reply, Enter sends it"
+        }
+    }
+
+    private func field(_ seen: AnswerExpect?) -> some View {
+        TextField(placeholder, text: Binding(get: { draft.text }, set: { typed($0, seen) }), axis: .vertical)
+            .lineLimit(1...5)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .submitLabel(.send)
+            .focused($typing)
+            .onSubmit { trySend(seen) }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(minHeight: SpringyButton.target)
+            .background(Color(UIColor.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(UIColor.separator), lineWidth: 1))
+            .accessibilityLabel("Reply")
+    }
+
+    @ViewBuilder private func controls(_ seen: AnswerExpect?) -> some View {
+        Group {
+            if typing {
+                BounceButton(look: .tinted) { typing = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
+                    .accessibilityLabel("Hide the keyboard")
+            } else {
+                if takesFiles, clipboardHasImage { pasteButton }
+                attachMenu
+                VoiceButton(voice: voice, language: settings.voiceLocale, languages: VoiceLanguages.offered(chosen: settings.voiceLanguages, current: settings.voiceLocale),
+                            onTap: { voiceTap(seen) }, onPick: { voicePick($0, seen) }, onMore: { showVoiceLanguages = true })
+            }
+            BounceButton(look: .prominent, firm: true) { trySend(seen) } label: {
+                if draft.sending { ProgressView() } else { Image(systemName: "paperplane.fill") }
+            }
+            .disabled(!draft.hasContent || draft.sending)
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityLabel(draft.sending ? "Sending" : "Send")
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    @ViewBuilder private var attachmentRow: some View {
+        let files = draft.files
+        if files.count == 1, let f = files.first {
+            AttachmentChip(file: f) { relay.drafts[target].detach(0) }.padding(.horizontal, 10)
+        } else if !files.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(files.enumerated()), id: \.offset) { i, f in
+                        AttachmentChip(file: f) { relay.drafts[target].detach(i) }.frame(width: 230)
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+        }
+    }
+
+    /// Why the microphone does not listen, with the way to the switch when it was not allowed.
+    private func voiceBar(_ error: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "mic.slash").accessibilityHidden(true)
+            Text(error.prefix(1).uppercased() + error.dropFirst()).frame(maxWidth: .infinity, alignment: .leading)
+            if voice.denied, let url = URL(string: UIApplication.openSettingsURLString) {
+                BounceButton(look: .tinted) { openURL(url) } label: { Text("Settings").fontWeight(.semibold) }
+            }
+            BounceButton { voice.clearError() } label: { Image(systemName: "xmark").foregroundStyle(.secondary) }
+                .accessibilityLabel("Dismiss")
+        }
+        .font(.footnote).foregroundStyle(Palette.orange)
+        .padding(.leading, 12).padding(.trailing, 4)
+        .background(Palette.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 10).padding(.top, 4)
+    }
+
+    // MARK: the top
 
     /// Portrait: the agent's state under the navigation bar.
     @ViewBuilder private var header: some View {
         if let (inst, a) = found {
-            HStack(spacing: 10) {
-                StateGlyph(state: a.state).foregroundStyle(StateStyle.color(a.state)).font(.system(.title3, design: .monospaced))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(StateStyle.label(a)).foregroundStyle(StateStyle.color(a.state)).font(.subheadline.weight(.medium))
-                    HStack(spacing: 6) {
-                        Text(inst.name)
-                        if let h = a.host, !h.isEmpty { Text("/ \(h)") }
-                        if let s = a.sessionName, !s.isEmpty { Text("· \(s)") }
-                        if let k = a.kind, !k.isEmpty { Text("· \(k)") }
-                        Text("· \(a.paneId)")
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    StateGlyph(state: a.state, failed: a.failed, live: isLive).foregroundStyle(StateStyle.color(a)).font(.system(.title3, design: .monospaced)).fixedSize()
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(StateStyle.label(a)).foregroundStyle(StateStyle.color(a)).font(.subheadline.weight(.medium))
+                        Text(place(inst, a)).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     }
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Spacer()
+                .opacity(isLive ? 1 : 0.55)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
                 if !inst.online {
                     OfflineLabel(instance: inst).font(.caption)
                 }
                 if hasFeed { paneSwitch }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12).padding(.vertical, 8)
-        } else {
-            Text("this agent is gone from the instance's view").font(.footnote).foregroundStyle(.secondary).padding(8)
         }
+    }
+
+    private func place(_ inst: InstanceState, _ a: Agent) -> String {
+        var s = inst.name
+        if let h = a.host, !h.isEmpty { s += " / \(h)" }
+        return ([s] + [a.sessionName, a.kind, a.paneId].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · ")
+    }
+
+    private func unreachable(_ inst: InstanceState, _ a: Agent) -> some View {
+        Text(inst.online ? "\(a.host ?? inst.name) is not connected: an answer has to wait." : "\(inst.name) is \(inst.switchedOff ? "switched off" : "offline"): an answer has to wait.")
+            .font(.footnote).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 8)
+            .background(Palette.orange.opacity(0.08))
     }
 
     /// The agent asks with a form: fill it in here, or with the keys under the screen.
     private func formBanner(_ inst: InstanceState, _ a: Agent) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "checklist").foregroundStyle(Palette.orange)
-            Text(Self.formWords(a.form)).font(.footnote).lineLimit(2)
+            Image(systemName: "checklist").foregroundStyle(Palette.orange).accessibilityHidden(true)
+            Text(Self.formWords(a.form)).font(.footnote).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
             Spacer()
             if inst.takesForms {
-                Button("Answer") { showForm = true }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                BounceButton(look: .prominent) { open(a) } label: { Text("Answer").fontWeight(.semibold) }
             } else {
                 Text("keys only: update flok on \(inst.name)").font(.caption2).foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
+    }
+
+    private func open(_ a: Agent) {
+        guard let f = a.form else { return }
+        form = OpenForm(name: a.name, form: f, seen: AnswerExpect(a))
     }
 
     /// "2 questions: Fruit, Size", for the banner.
@@ -238,32 +376,34 @@ struct AgentView: View {
     }
 
     /// Landscape: one thin strip with the way back, the state and the menus.
-    private var compactBar: some View {
+    private func compactBar(_ seen: AnswerExpect?) -> some View {
         HStack(spacing: 10) {
-            Button { dismiss() } label: { Image(systemName: "chevron.left").fontWeight(.semibold) }
-                .buttonStyle(.borderless)
+            BounceButton { onBack() } label: { Image(systemName: "chevron.left").fontWeight(.semibold) }
+                .accessibilityLabel("Back")
             if let (inst, a) = found {
-                StateGlyph(state: a.state).foregroundStyle(StateStyle.color(a.state)).font(.system(.body, design: .monospaced))
+                StateGlyph(state: a.state, failed: a.failed, live: isLive).foregroundStyle(StateStyle.color(a)).font(.system(.body, design: .monospaced)).accessibilityHidden(true)
                 Text(a.name).fontWeight(.semibold)
-                Text(StateStyle.label(a)).foregroundStyle(StateStyle.color(a.state))
+                Text(StateStyle.label(a)).foregroundStyle(StateStyle.color(a))
                 Text("\(inst.name)\(a.host.map { " / " + $0 } ?? "") · \(a.paneId)").foregroundStyle(.secondary)
                 if !inst.online { OfflineLabel(instance: inst) }
             } else {
-                Text(target.pane).foregroundStyle(.secondary)
+                Text(name).foregroundStyle(.secondary)
             }
             Spacer()
-            if hasFeed { paneSwitch }
-            textMenu
-            actionMenu
+            if found != nil {
+                if hasFeed { paneSwitch }
+                textMenu.frame(minWidth: SpringyButton.target, minHeight: SpringyButton.target)
+                actionMenu(seen).frame(minWidth: SpringyButton.target, minHeight: SpringyButton.target)
+            }
         }
         .font(.footnote)
         .lineLimit(1)
-        .padding(.horizontal, 12).padding(.vertical, 5)
+        .padding(.horizontal, 12)
     }
 
     /// Feed or screen. The default follows the setting and what the instance sends.
     private var paneSwitch: some View {
-        Picker("View", selection: Binding(get: { shownPane }, set: { settings.setPane($0.rawValue, for: target.key) })) {
+        Picker("View", selection: Binding(get: { shownPane }, set: { paneThisVisit = $0; settings.setPane($0.rawValue, for: target.key) })) {
             Image(systemName: "text.alignleft").tag(AgentPane.feed).accessibilityLabel("Feed")
             Image(systemName: "terminal").tag(AgentPane.screen).accessibilityLabel("Screen")
         }
@@ -277,21 +417,25 @@ struct AgentView: View {
             Button { settings.fontSize = min(24, settings.fontSize + 1) } label: { Label("Larger text", systemImage: "textformat.size.larger") }
             Button { settings.wrapLines.toggle() } label: { Label(settings.wrapLines ? "Scroll long lines" : "Wrap long lines", systemImage: settings.wrapLines ? "arrow.left.and.right" : "text.justify.left") }
         } label: { Image(systemName: "textformat.size") }
+            .accessibilityLabel("Text size and wrapping")
     }
 
-    private var actionMenu: some View {
+    private func actionMenu(_ seen: AnswerExpect?) -> some View {
         Menu {
             if let (inst, a) = found, a.asksForm, inst.takesForms {
-                Button { showForm = true } label: { Label("Answer the question…", systemImage: "checklist") }
+                Button { open(a) } label: { Label("Answer the question…", systemImage: "checklist") }
             }
-            Button { Task { await send(keys: ["Enter"]) } } label: { Label("Approve (Enter)", systemImage: "checkmark") }
-            Button { Task { await send(keys: ["Escape"]) } } label: { Label("Deny (Esc)", systemImage: "xmark") }
-            Button { Task { await seen() } } label: { Label("Mark seen", systemImage: "eye") }
+            if seen?.isPermission == true { // only then: Esc interrupts an agent that works
+                Button { Task { await send(keys: PermissionPrompt.approve, seen: seen) } } label: { Label("Approve (Enter)", systemImage: "checkmark") }
+                Button { Task { await send(keys: PermissionPrompt.deny, seen: seen) } } label: { Label("Deny (Esc)", systemImage: "xmark") }
+            }
+            Button { Task { await markSeen() } } label: { Label("Mark seen", systemImage: "eye") }
             muteMenu
             followButton
             Divider()
-            Button(role: .destructive) { confirmInterrupt = true } label: { Label("Interrupt (Ctrl-C)", systemImage: "stop.circle") }
+            Button(role: .destructive) { ask = Ask(what: .interrupt, seen: seen) } label: { Label("Interrupt (Ctrl-C)", systemImage: "stop.circle") }
         } label: { Image(systemName: "ellipsis.circle") }
+            .accessibilityLabel("More for this agent")
     }
 
     /// The clipboard's picture, through the system's own paste button: an app that reads the
@@ -303,16 +447,13 @@ struct AgentView: View {
             guard let provider = providers.first else { return }
             Haptics.tap()
             Task { @MainActor in
-                guard let data = await Self.imageData(provider), let image = UIImage(data: data) else {
-                    flash("that picture cannot be used")
-                    return
-                }
-                attach(image, name: "clipboard")
+                attach(await Self.imageData(provider).flatMap { AttachedFile.image(data: $0, name: "clipboard") })
             }
         }
         .labelStyle(.iconOnly)
-        .buttonBorderShape(.roundedRectangle(radius: 8))
-        .bounce(on: attachments.count) // the picture arrived
+        .buttonBorderShape(.roundedRectangle(radius: 10))
+        .frame(minHeight: SpringyButton.target)
+        .bounce(on: draft.files.count) // the picture arrived
         .accessibilityLabel("Paste the clipboard's picture")
     }
 
@@ -338,11 +479,11 @@ struct AgentView: View {
                 Text(found == nil ? "no agent" : "flok on \(target.instance) is too old for files: update it there")
             }
         } label: {
-            Image(systemName: attachments.isEmpty ? "paperclip" : "paperclip.badge.ellipsis")
+            Image(systemName: draft.files.isEmpty ? "paperclip" : "paperclip.badge.ellipsis")
                 .font(.body.weight(.semibold))
-                .frame(width: 34, height: 32)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                .bounce(on: attachments.count) // a picture arrived or left
+                .frame(width: SpringyButton.target, height: SpringyButton.target)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                .bounce(on: draft.files.count) // a picture arrived or left
         }
         .accessibilityLabel("Attach a picture")
     }
@@ -399,25 +540,26 @@ struct AgentView: View {
 
     private func attach(_ items: [PhotosPickerItem]) async {
         for item in items {
-            guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
-                flash("a picture cannot be read")
-                continue
-            }
-            attach(image, name: "photo")
+            attach(await Self.shrunk(try? await item.loadTransferable(type: Data.self)))
         }
     }
 
-    private func attach(_ image: UIImage, name: String) {
-        guard attachments.count < AttachedFile.maxCount else {
-            flash("at most \(AttachedFile.maxCount) files in one reply")
-            return
-        }
-        guard let file = AttachedFile.image(image, name: name) else {
+    /// Read and shrunk off the main thread: a large photo takes a moment.
+    private nonisolated static func shrunk(_ data: Data?) async -> AttachedFile? {
+        data.flatMap { AttachedFile.image(data: $0, name: "photo") }
+    }
+
+    private func attach(_ file: AttachedFile?) {
+        guard let file else {
             flash("that picture cannot be used")
             return
         }
-        attachments.append(file)
-        flash(attachments.count == 1 ? "attached \(file.name), \(file.sizeLabel)" : "\(attachments.count) files attached")
+        guard draft.files.count < AttachedFile.maxCount else {
+            flash("at most \(AttachedFile.maxCount) files in one reply")
+            return
+        }
+        relay.drafts[target].attach(file, seeing: seen)
+        flash(draft.files.count == 1 ? "attached \(file.name), \(file.sizeLabel)" : "\(draft.files.count) files attached")
     }
 
     // MARK: voice
@@ -427,56 +569,104 @@ struct AgentView: View {
 
     /// The microphone tapped: start listening, after whatever the field holds; tapped while
     /// it listens, stop and take the words.
-    private func voiceTap() {
+    private func voiceTap(_ seen: AnswerExpect?) {
         if voice.listening {
             Haptics.tap()
-            Task { await finishVoice() }
+            Task { await finishVoice(seen) }
             return
         }
         Haptics.press()
         typing = false
-        let base = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         voiceBase = base.isEmpty ? "" : base + " "
         let words = vocabulary
         let locale = voiceLocale
-        Task { await voice.start(vocabulary: words, locale: locale) }
+        Task {
+            await voice.start(vocabulary: words, locale: locale)
+            if voice.lastError != nil { Haptics.failed() }
+        }
     }
 
     /// A language picked under the mic: kept, and a dictation under way starts over in it.
-    private func voicePick(_ id: String) {
+    private func voicePick(_ id: String, _ seen: AnswerExpect?) {
         Haptics.tap()
         settings.voiceLocale = id
         guard voice.listening else { return }
         voice.cancel()
-        input = voiceBase.trimmingCharacters(in: .whitespaces)
-        voiceTap()
+        write(voiceBase.trimmingCharacters(in: .whitespaces))
+        voiceTap(seen)
     }
 
-    private func finishVoice() async {
+    private func finishVoice(_ seen: AnswerExpect?) async {
         let text = await voice.stop(cleanup: settings.voiceCleanup, vocabulary: vocabulary)
-        if let e = voice.lastError {
-            flash(e)
+        guard !text.isEmpty else {
+            write(voiceBase.trimmingCharacters(in: .whitespaces))
+            return
         }
-        input = voiceBase + text
-        guard !text.isEmpty else { return }
-        if settings.voiceSendOnRelease {
-            await sendInput()
-        }
+        write(voiceBase + text)
+        if settings.voiceSendOnRelease { trySend(seen) }
     }
 
     // MARK: sending
 
-    private func sendInput() async {
-        let text = input
-        let files = attachments
-        guard !text.isEmpty || !files.isEmpty else { return }
-        if let inst = found?.0, !inst.takesLongText, text.contains("\n") || text.count > shortAnswerLimit {
-            flash("flok on \(inst.name) takes at most \(shortAnswerLimit) characters on one line: update it there")
+    private func write(_ text: String) { relay.drafts[target].write(text, seeing: seen) }
+
+    /// An edit in the field, judged one by one: a view's onChange sees two fast ones as one. The
+    /// new line is taken in and out again, so the field follows.
+    private func typed(_ new: String, _ seen: AnswerExpect?) {
+        let sendable = typing ? Composer.returned(old: draft.text, new: new) : nil
+        write(new)
+        guard let sendable else { return }
+        Task {
+            write(sendable)
+            trySend(seen)
+        }
+    }
+
+    /// A key of the bar. Esc into an agent that works stops it, so that one asks first.
+    private func press(_ key: KeyBar.Key, seen: AnswerExpect?) {
+        if key.keys == ["Escape"], seen?.state == AgentState.working.rawValue {
+            ask = Ask(what: .escape, seen: seen)
             return
         }
-        input = ""
-        attachments = []
-        await send(text: text, keys: ["Enter"], files: files)
+        Task { await send(text: key.text, keys: key.keys, seen: seen) }
+    }
+
+    private var askTitle: String {
+        switch ask?.what {
+        case .interrupt: "Send Ctrl-C to \(name)?"
+        case .escape: "Esc interrupts \(name), which is working."
+        case .send(let check): check.question
+        case nil: ""
+        }
+    }
+
+    /// Sends the draft, or asks first when Enter would do something else than send it.
+    private func trySend(_ seen: AnswerExpect?) {
+        let d = draft
+        guard d.hasContent, !d.sending else { return }
+        failure = nil
+        if let why = Composer.problem(d.text, for: found?.0) {
+            relay.drafts[target].failure = .notSent(why)
+            return
+        }
+        let check = SendCheck.of(d, seeing: seen)
+        guard check == .go else {
+            typing = false
+            ask = Ask(what: .send(check), seen: seen)
+            return
+        }
+        Task { await deliver(seen: seen, force: false) }
+    }
+
+    private func deliver(seen: AnswerExpect?, force: Bool) async {
+        let files = draft.files
+        if await relay.sendDraft(target, expect: seen, force: force) {
+            flash(files.isEmpty ? "sent" : files.count == 1 ? "sent with \(files[0].name)" : "sent with \(files.count) files")
+            await seenIfUnseen()
+        } else {
+            Haptics.failed()
+        }
     }
 
     private func seenIfUnseen() async {
@@ -484,32 +674,42 @@ struct AgentView: View {
         try? await relay.markSeen(target)
     }
 
-    /// The form's choices to the instance, which presses them into the agent's form; the
-    /// message when it could not, nil when the agent took them.
-    private func submitForm(_ body: FormAnswerBody) async -> String? {
+    /// The form's choices to the instance, which presses them into the agent's form; why it did
+    /// not work, nil when the agent took them. The reason also stays here, for when the sheet
+    /// goes because the form on the screen moved.
+    private func submitForm(_ body: FormAnswerBody, seen: AnswerExpect) async -> String? {
+        failure = nil
         do {
-            try await relay.answer(target, form: body)
-            await seenIfUnseen()
+            try await relay.answer(target, form: body, expect: seen)
             flash("answered")
+            await seenIfUnseen()
             return nil
         } catch {
-            return error.localizedDescription
+            Haptics.failed()
+            let f = SendFailure(error)
+            failure = f
+            return f.text
         }
     }
 
-    private func send(text: String? = nil, keys: [String]? = nil, files: [AttachedFile] = []) async {
+    /// Keys, or one character of a menu; true when they were typed.
+    @discardableResult
+    private func send(text: String? = nil, keys: [String]? = nil, seen: AnswerExpect?, quiet: Bool = false) async -> Bool {
+        failure = nil
         do {
-            try await relay.answer(target, text: text, keys: keys, files: files)
+            try await relay.answer(target, text: text, keys: keys, expect: seen)
+            if !quiet { flash("sent") }
             await seenIfUnseen()
-            flash(files.isEmpty ? "sent" : files.count == 1 ? "sent with \(files[0].name)" : "sent with \(files.count) files")
+            return true
         } catch {
             Haptics.failed()
-            flash(error.localizedDescription)
+            failure = SendFailure(error)
+            return false
         }
     }
 
-    private func seen() async {
-        do { try await relay.markSeen(target); flash("marked seen") } catch { flash(error.localizedDescription) }
+    private func markSeen() async {
+        do { try await relay.markSeen(target); flash("marked seen") } catch { failure = SendFailure(error) }
     }
 
     private func flash(_ s: String) {
@@ -573,7 +773,7 @@ struct ScreenView: View {
                             follow.resume()
                             toBottom(proxy)
                         } label: {
-                            Image(systemName: "arrow.down").fontWeight(.semibold).padding(10)
+                            Image(systemName: "arrow.down").fontWeight(.semibold).frame(width: 44, height: 44)
                         }
                         .background(.thinMaterial, in: Circle())
                         .padding(12)
@@ -648,7 +848,7 @@ struct ScreenView: View {
         guard let text else { return "" }
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
         while let last = lines.last, last.isEmpty { lines.removeLast() }
-        return lines.joined(separator: "\n")
+        return ScreenLines.asText(lines.joined(separator: "\n"))
     }
 
     /// Scrolls to the bottom, keeping the left edge; the frames the scroll passes through are
@@ -693,6 +893,22 @@ struct KeyBar: View {
         let text: String?
         let keys: [String]?
         var id: String { label }
+
+        /// What VoiceOver says: the key's name, not its symbol.
+        var spoken: String {
+            switch label {
+            case "↵": "Enter"
+            case "esc": "Escape"
+            case "↑": "Up arrow"
+            case "↓": "Down arrow"
+            case "←": "Left arrow"
+            case "→": "Right arrow"
+            case "⇥": "Tab"
+            case "⌫": "Backspace"
+            case "␣": "Space"
+            default: label
+            }
+        }
     }
 
     static let keys: [Key] = [
@@ -724,9 +940,10 @@ struct KeyBar: View {
                 ForEach(form ? Self.formKeys : Self.keys) { k in
                     BounceButton(look: .tinted) { onKey(k) } label: { Text(k.label) }
                         .font(.system(.body, design: .monospaced))
+                        .accessibilityLabel("Key \(k.spoken)")
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.horizontal, 10).padding(.vertical, 4)
         }
     }
 }

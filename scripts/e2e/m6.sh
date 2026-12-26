@@ -21,17 +21,18 @@ expect "snapshot is fresh (written recently)" '^ok$' "$(python3 -c "import os,ti
 # goto: switch the inner client to the agent pane (no window focus in tests) and mark it seen
 IN select-window -t Alpha:0
 "$BIN" goto "$AGENT" --no-focus
-sleep 0.6
-expect "goto selects the agent window" '^Alpha agent$' "$(IN display -p -t "$(IN list-clients -F '#{client_tty}' | head -1)" '#{session_name} #{window_name}')"
-expect "goto marks the pane seen" 'seen_at' "$(cat "$T"/state/seen/*.json 2>/dev/null)"
+at() { IN display -p -t "$(IN list-clients -F '#{client_tty}' | head -1)" '#{session_name} #{window_name}'; }
+seen() { cat "$T"/state/seen/*.json 2>/dev/null; }
+expect_soon "goto selects the agent window" '^Alpha agent$' at
+expect_soon "goto marks the pane seen" 'seen_at' seen
 expect "goto rejects garbage" 'unexpected argument' "$("$BIN" goto nonsense 2>&1 || true)"
 
 # edit-config with [bar] editor: a new window in the client's session runs the editor on the file
 printf '\n[bar]\neditor = "tail -f"\n' >> "$T/config.toml"
-"$BIN" edit-config --no-focus; sleep 0.8
+"$BIN" edit-config --no-focus
 CSESS=$(IN list-clients -F '#{client_session}' | head -1)
-expect "edit-config opened a flok-config window in the client's session" 'flok-config' "$(IN list-windows -t "$CSESS" -F '#{window_name}')"
-expect "the editor runs on config.toml" 'tail|coreutils' "$(IN display -p -t "$CSESS:flok-config" '#{pane_current_command}')"   # coreutils-single (EL containers) reports "coreutils"
+expect_soon "edit-config opened a flok-config window in the client's session" 'flok-config' IN list-windows -t "$CSESS" -F '#{window_name}'
+expect_soon "the editor runs on config.toml" 'tail|coreutils' IN display -p -t "$CSESS:flok-config" '#{pane_current_command}'   # coreutils-single (EL containers) reports "coreutils"
 IN kill-window -t "$CSESS:flok-config"
 sed -i.bak -e '/^\[bar\]$/d' -e '/^editor = "tail -f"$/d' "$T/config.toml" && rm -f "$T/config.toml.bak"   # -i.bak: BSD and GNU sed
 

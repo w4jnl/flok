@@ -42,6 +42,7 @@ func newFakeProc(argv []string) *fakeProc {
 	p.outR, p.outW = io.Pipe()
 	go func() {
 		r := proto.NewReader(p.inR)
+		r.Max = proto.MaxAnswerLine
 		for {
 			f, err := r.Next()
 			if err != nil {
@@ -758,4 +759,157 @@ func TestFullModeNotesOff(t *testing.T) {
 	if f := p.next(t); f.Type != proto.TypeNotes || f.Name != "jaromac" || f.On {
 		t.Fatalf("release %+v", f)
 	}
+}
+
+// An answer's outcome in full mode: files over the old frame limit need a serve that reads
+// them, a timeout or a dropped link leaves the answer unconfirmed, and a jump that fails on the
+// host comes back as an error of the action, not of the connection.
+func TestFullModeAnswerOutcomes(t *testing.T) {
+	h := newHarness(t, hosts.ModeFull)
+	m := h.manager(func(d *Deps) {
+		d.AnswerWait = func(answer.Answer) time.Duration { return 150 * time.Millisecond }
+	})
+	h.state(Connecting)
+	p := h.proc()
+	p.send(t, proto.Frame{Type: proto.TypeHello, Hello: &proto.Hello{Proto: proto.Version, Version: "0.14.3", Features: []string{proto.FeatureAnswer, proto.FeatureFiles}}})
+	h.state(Connected)
+	if f := p.next(t); f.Type != proto.TypeVisible || f.Client != ClientOption(h.dir) || !tmux.ValidClientOption(f.Client) {
+		t.Fatalf("the visible frame names the client option: %+v", f)
+	}
+	big := answer.Answer{Pane: "%1", Files: []answer.File{{Name: "a.png", Data: make([]byte, 1650<<10)}, {Name: "b.png", Data: make([]byte, 1650<<10)}}}
+	if err := m.Answer("beta", big); err == nil || !strings.Contains(err.Error(), "upgrade flok there (flok host install beta)") {
+		t.Fatalf("an old serve gets no big frame: %v", err)
+	}
+	if err := m.Answer("beta", answer.Answer{Pane: "%1", Text: "hi"}); err == nil || err.Error() != "sent, but not confirmed: host beta did not answer in time" {
+		t.Fatalf("no ack: %v", err)
+	}
+	if f := p.next(t); f.Type != proto.TypeAnswer || f.Answer.Text != "hi" {
+		t.Fatalf("only the small answer was sent: %+v", f)
+	}
+	p.send(t, proto.Frame{Type: proto.TypeError, Error: "goto: can't find session: $9"})
+	if msg := h.msg(func(m Msg) bool { return m.Err != "" }, "goto error"); msg.State != Connected || msg.Err != "can't find session: $9" {
+		t.Fatalf("goto error %+v", msg)
+	}
+}
+
+func TestFullModeAnswerBigAndDropped(t *testing.T) {
+	h := newHarness(t, hosts.ModeFull)
+	m := h.manager(nil)
+	h.state(Connecting)
+	p := h.proc()
+	p.send(t, proto.Frame{Type: proto.TypeHello, Hello: &proto.Hello{Proto: proto.Version, Version: "9", Hostname: "beta", Features: proto.ServeFeatures}})
+	h.state(Connected)
+	p.next(t) // visible
+	big := answer.Answer{Pane: "%1", Files: []answer.File{{Name: "a.png", Data: make([]byte, 1650<<10)}, {Name: "b.png", Data: make([]byte, 1650<<10)}}}
+	got := make(chan error, 1)
+	go func() { got <- m.Answer("beta", big) }()
+	var f proto.Frame
+	for f.Type != proto.TypeAnswer {
+		select {
+		case f = <-p.fromLocal:
+		case <-time.After(20 * time.Second): // megabytes of JSON under the race detector
+			t.Fatal("no answer frame")
+		}
+	}
+	if len(f.Answer.Files) != 2 || len(f.Answer.Files[1].Data) != 1650<<10 {
+		t.Fatalf("answer %d files", len(f.Answer.Files))
+	}
+	p.exit(255, "client_loop: send disconnect: Broken pipe")
+	if err := <-got; err == nil || err.Error() != "sent, but not confirmed: host beta went away" {
+		t.Fatalf("dropped: %v", err)
+	}
+	too := answer.Answer{Pane: "%1", Files: []answer.File{{Name: "a.png", Data: make([]byte, 28<<20)}}}
+	if err := (&conn{m: m, host: hosts.Host{Name: "beta"}}).checkSize(too, &proto.Hello{Features: proto.ServeFeatures}); err == nil {
+		t.Fatal("nothing is sent over the serve's own limit")
+	}
+}
+
+// slowTmux holds every call but -V until released.
+type slowTmux struct {
+	*fakeTmux
+	hold chan struct{}
+}
+
+func (s *slowTmux) Run(args ...string) (string, error) {
+	if args[0] != "-V" && args[0] != "list-keys" {
+		<-s.hold
+	}
+	return s.fakeTmux.Run(args...)
+}
+
+// A plain-mode answer still in the queue when its wait ends is taken back: it is reported as
+// not sent and is never typed afterwards.
+func TestPlainModeQueuedAnswerIsCancelled(t *testing.T) {
+	h := newHarness(t, hosts.ModePlain)
+	st := &slowTmux{fakeTmux: &fakeTmux{}, hold: make(chan struct{})}
+	m := h.manager(func(d *Deps) {
+		d.Cfg.Hosts.Keys = false
+		d.NewClient = func([]string, hosts.Host) PlainClient { return st }
+		d.AnswerWait = func(answer.Answer) time.Duration { return 100 * time.Millisecond }
+	})
+	h.state(Connected)
+	if err := m.Answer("beta", answer.Answer{Pane: "%1", Text: "hi"}); err == nil || err.Error() != "not sent: host beta did not answer in time" {
+		t.Fatalf("queued: %v", err)
+	}
+	close(st.hold)
+	if err := m.Answer("beta", answer.Answer{Pane: "%1", Text: "again"}); err == nil || err.Error() != "no agent in pane %1" {
+		t.Fatalf("the loop goes on: %v", err)
+	}
+}
+
+func TestAnswerWaitScales(t *testing.T) {
+	f := answer.File{Name: "a.png"}
+	for want, a := range map[time.Duration]answer.Answer{
+		5 * time.Second:  {Text: "x"},
+		30 * time.Second: {Form: &answer.FormAnswer{}},
+		65 * time.Second: {Files: []answer.File{f, f}},
+	} {
+		if got := answerWait(a); got != want {
+			t.Errorf("%+v: %v, want %v", a, got, want)
+		}
+	}
+}
+
+// Only a dead link or tmux server ends a plain-mode session; a target tmux cannot find is an
+// answer like any other.
+func TestLinkFailure(t *testing.T) {
+	exit := func(code int, stderr string) error { return &tmux.ExitError{Code: code, Stderr: stderr} }
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{exit(1, "can't find pane: %9"), false},
+		{exit(1, "unknown command: display-popup"), false},
+		{exit(1, "no server running on /tmp/tmux-0/default"), true},
+		{exit(1, "error connecting to /tmp/tmux-0/default (No such file or directory)"), true},
+		{exit(255, "ssh: connect to host beta port 22: Connection refused"), true},
+		{exit(127, "sh: tmux: not found"), true},
+		{exit(-1, "timeout"), true},
+		{errors.New("fork/exec ssh: resource temporarily unavailable"), true},
+	} {
+		if got := linkFailure(tc.err); got != tc.want {
+			t.Errorf("%v: %v", tc.err, got)
+		}
+	}
+	calls := 0
+	cc := &countingClient{PlainClient: &fakeTmux{broken: true}, limit: 3, onFail: func(error) { calls++ }}
+	_, _ = cc.Run("x")
+	_, _ = cc.Run("x")
+	cc.PlainClient = &refusingTmux{}
+	_, _ = cc.Run("x") // tmux answered
+	cc.PlainClient = &fakeTmux{broken: true}
+	_, _ = cc.Run("x")
+	_, _ = cc.Run("x")
+	if calls != 0 {
+		t.Fatal("two failures in a row are not three")
+	}
+	if _, _ = cc.Run("x"); calls != 1 {
+		t.Fatalf("three in a row end the session: %d", calls)
+	}
+}
+
+type refusingTmux struct{ fakeTmux }
+
+func (*refusingTmux) Run(...string) (string, error) {
+	return "", &tmux.ExitError{Code: 1, Stderr: "can't find pane: %9"}
 }

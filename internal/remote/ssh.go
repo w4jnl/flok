@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/w4jnl/flok/internal/config"
 	"github.com/w4jnl/flok/internal/hosts"
+	"github.com/w4jnl/flok/internal/snapshot"
 	"github.com/w4jnl/flok/internal/tmux"
 )
 
@@ -53,23 +55,7 @@ func (s State) SlowRetry() bool {
 }
 
 // Label is the short form the sidebar and `flok host status` show.
-func (s State) Label() string {
-	switch s {
-	case Disabled:
-		return "off"
-	case Auth:
-		return "needs auth"
-	case HostKey:
-		return "host key"
-	case NoFlok:
-		return "no flok"
-	case OldFlok:
-		return "old flok"
-	case NoServer:
-		return "no tmux server"
-	}
-	return string(s)
-}
+func (s State) Label() string { return snapshot.StateLabel(string(s)) }
 
 // Hint is the one-line remedy for a configuration state, "" otherwise.
 func (s State) Hint(h hosts.Host) string {
@@ -124,6 +110,17 @@ func Argv(cfg config.Hosts, stateDir string, h hosts.Host, tty bool, remoteCmd s
 		argv = append(argv, remoteCmd)
 	}
 	return argv
+}
+
+// ClientOption is the tmux user option in which this flok's work pane on a host leaves the tty
+// of its client when it attaches (launcher.AttachLoopHost), so jumps and the focus follow that
+// client and not whichever one somebody used last. Each flok has its own, from the machine and
+// its state dir: two of them may be attached to the same host.
+func ClientOption(stateDir string) string {
+	host, _ := os.Hostname()
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(host + "\x00" + stateDir))
+	return fmt.Sprintf("%s%08x", tmux.ClientOptionPrefix, h.Sum32())
 }
 
 // PathPrefix is the shell text put before every command run on a host: it appends [hosts]

@@ -29,7 +29,7 @@ type joining struct {
 	secret   [32]byte // sha256 of the poll secret
 	code     [32]byte // sha256 of the code it shows
 	info     wire.Joining
-	ip       string
+	ip       string  // what it is limited by (rateKey)
 	tenant   *tenant // set when approved
 	by       string  // who approved: "phone Jaro's iPhone", "flok home", "admin home"
 	approved bool
@@ -47,11 +47,39 @@ const (
 
 // sweepPendingLocked drops the joins whose time ran out. The caller holds s.mu.
 func (s *Server) sweepPendingLocked(now time.Time) {
-	for id, j := range s.pending {
+	for _, j := range s.pending {
 		if !now.Before(j.info.ExpiresAt) {
-			delete(s.pending, id)
+			s.dropPendingLocked(j)
 		}
 	}
+}
+
+// dropPendingLocked ends a join nobody accepted, with the tenant its approval had made for it. The
+// caller holds s.mu.
+func (s *Server) dropPendingLocked(j *joining) {
+	delete(s.pending, j.id)
+	if j.tenant != nil {
+		s.dropFreshLocked(j.tenant)
+	}
+}
+
+// dropFreshLocked removes a tenant made by an approval when no join into it was accepted and none is
+// waiting. The caller holds s.mu.
+func (s *Server) dropFreshLocked(t *tenant) {
+	if !t.fresh || s.tenants[t.id] != t {
+		return
+	}
+	for _, j := range s.pending {
+		if j.tenant == t {
+			return
+		}
+	}
+	if err := s.tstore.remove(t.id); err != nil {
+		s.cfg.Logf("tenant %s (%s) stays, empty: %v", t.Name(), t.id, err)
+		return
+	}
+	delete(s.tenants, t.id)
+	s.cfg.Logf("tenant %s (%s) removed: nobody joined it", t.Name(), t.id)
 }
 
 type enrollReq struct {
@@ -63,7 +91,8 @@ type enrollReq struct {
 // handleEnrollStart is a flok asking to join: it gets a code to show and a secret to poll with.
 func (s *Server) handleEnrollStart(w http.ResponseWriter, r *http.Request) {
 	ip, now := clientIP(r), time.Now()
-	if ok, retry := s.pairLimit.allow(ip, now); !ok {
+	key := rateKey(ip)
+	if ok, retry := s.pairLimit.allow(key, now); !ok {
 		w.Header().Set("Retry-After", fmt.Sprint(int(max(retry.Round(time.Second), time.Second).Seconds())))
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many attempts: try again in " + retry.Round(time.Second).String()})
 		return
@@ -73,7 +102,7 @@ func (s *Server) handleEnrollStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the flok's name is needed (name; hostname and version help the approver)"})
 		return
 	}
-	j := &joining{id: newRequestID(), ip: ip, done: make(chan struct{}),
+	j := &joining{id: newRequestID(), ip: key, done: make(chan struct{}),
 		info: wire.Joining{Name: phoneName(req.Name), Hostname: phoneName(req.Hostname), Version: phoneName(req.Version), From: ip, Started: now, ExpiresAt: now.Add(s.cfg.PairTTL)}}
 	if j.info.Hostname == "phone" { // phoneName's default for an empty one
 		j.info.Hostname = ""
@@ -87,18 +116,23 @@ func (s *Server) handleEnrollStart(w http.ResponseWriter, r *http.Request) {
 	s.sweepPendingLocked(now)
 	mine := 0
 	for _, p := range s.pending {
-		if p.ip == ip {
+		if p.ip == key {
 			mine++
 		}
 	}
 	if len(s.pending) >= maxPending || mine >= maxPendingPerIP {
 		s.mu.Unlock()
-		s.pairLimit.failed(ip, now)
+		s.pairLimit.failed(key, now)
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many floks are waiting to join: try again in a few minutes"})
 		return
 	}
 	s.pending[j.id] = j
 	s.mu.Unlock()
+	time.AfterFunc(s.cfg.PairTTL+10*time.Millisecond, func() { // whatever became of it, nothing of it stays
+		s.mu.Lock()
+		s.sweepPendingLocked(time.Now())
+		s.mu.Unlock()
+	})
 	s.cfg.Logf("join: %s (%s, flok %s) from %s asks to join; it shows a code good for %s", j.info.Name, j.info.Hostname, j.info.Version, ip, s.cfg.PairTTL)
 	writeJSON(w, http.StatusCreated, map[string]any{"id": j.id, "secret": secret, "code": FormatCode(code), "expires_at": j.info.ExpiresAt, "poll_s": int(JoinPoll.Seconds())})
 }
@@ -138,7 +172,7 @@ func (s *Server) handleEnrollPoll(w http.ResponseWriter, r *http.Request) {
 	case j.approved:
 		writeJSON(w, http.StatusOK, map[string]any{"status": "approved", "tenant": j.tenant.info(), "approved_by": j.by, "expires_at": j.info.ExpiresAt})
 	case !time.Now().Before(j.info.ExpiresAt):
-		delete(s.pending, j.id)
+		s.dropPendingLocked(j)
 		writeJSON(w, http.StatusGone, map[string]any{"status": "expired", "error": "the code expired: run flok link join again"})
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{"status": "pending", "expires_at": j.info.ExpiresAt})
@@ -160,22 +194,43 @@ func (s *Server) handleEnrollAccept(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "the join is not approved yet"})
 		return
 	}
-	delete(s.pending, j.id)
 	t := j.tenant
-	var replaced *instance
-	if in := t.instances[j.info.Name]; in != nil && in.rec != nil {
-		replaced = in
+	if s.pending[j.id] != j || s.tenants[t.id] != t { // accepted twice at once, or the tenant was removed since the approval
+		s.mu.Unlock()
+		writeJSON(w, http.StatusGone, map[string]any{"error": "no such join any more: run flok link join again"})
+		return
 	}
+	delete(s.pending, j.id)
+	fresh := t.fresh
+	t.fresh = false
 	s.mu.Unlock()
-	if replaced != nil {
-		s.forgetInstance(t, replaced.name, "replaced: this flok joined again") // closes its link, if any
-	}
 	key := NewToken()
 	now := time.Now()
 	rec := instanceRec{ID: newRequestID(), Tenant: t.id, Name: j.info.Name, KeySHA256: hashToken(key), Hostname: j.info.Hostname, Version: j.info.Version, Joined: now, ApprovedBy: j.by}
-	if err := s.istore.add(rec); err != nil {
+	if err := s.istore.put(rec); err != nil { // every older record of the name goes in the same save
+		s.cfg.Logf("join: %s not kept: %v", rec.Name, err)
+		s.mu.Lock()
+		s.pending[j.id], t.fresh = j, fresh // it may accept again until the code expires
+		s.mu.Unlock()
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
+	}
+	s.mu.Lock()
+	var old frameConn
+	in := t.instances[rec.Name]
+	if in != nil && in.rec != nil {
+		old, in = s.dropInstanceLocked(in), nil
+	}
+	switch {
+	case in == nil:
+		in = s.seedLocked(t, rec)
+		s.fanout(t, wire.Frame{Type: wire.TypeInstance, Instance: in.name, Inst: s.view(in)})
+	case !in.online: // one that linked with a token from the config before, or a phone waiting for the name
+		in.rec = &rec
+	}
+	s.mu.Unlock()
+	if old != nil {
+		go old.Close(websocket.StatusPolicyViolation, "replaced: this flok joined again")
 	}
 	pin := ""
 	if s.cfg.LinkKey != nil {
@@ -194,7 +249,7 @@ func (s *Server) handleEnrollDecline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	delete(s.pending, j.id)
+	s.dropPendingLocked(j)
 	if !j.approved && !j.declined { // a poll still holding on learns at once
 		j.declined = true
 		close(j.done)
@@ -314,7 +369,7 @@ func (s *Server) enrollOp(in *instance, gen uint64, id string, e wire.Enroll) {
 			reply.Error = "a flok's name or id is needed (flok link list)"
 			break
 		}
-		info, why := s.forgetInstance(in.tenant, name, wire.CloseInstanceForgotten)
+		info, conn, why := s.forgetInstance(in.tenant, name)
 		if why != "" {
 			reply.Error = why
 			break
@@ -324,6 +379,14 @@ func (s *Server) enrollOp(in *instance, gen uint64, id string, e wire.Enroll) {
 		reply.Enroll.Instances = s.instanceInfosLocked(in.tenant)
 		s.mu.Unlock()
 		s.cfg.Logf("instance %s forgotten by %s", info.Name, in.label())
+		if conn != nil {
+			go func() {
+				if info.Name == in.name { // flok link leave: its own link is the one that closes, so the reply goes first
+					tell(conn, reply)
+				}
+				_ = conn.Close(websocket.StatusPolicyViolation, wire.CloseInstanceForgotten)
+			}()
+		}
 	default:
 		reply.Error = "unknown enroll request " + e.Op
 	}
@@ -362,11 +425,12 @@ func sortInfos(list []wire.InstanceInfo) {
 	}
 }
 
-// forgetInstance revokes a flok of a tenant: its key stops working, its link is closed with the
-// reason and the phones drop it. A flok linking with a token from the config cannot be revoked
-// here (the token is in the relay's config); offline, it is dropped from the view. The reason
-// it could not be done is returned as text.
-func (s *Server) forgetInstance(t *tenant, nameOrID, reason string) (wire.InstanceInfo, string) {
+// forgetInstance revokes a flok of a tenant: every key kept under its name stops working and the
+// phones drop it; its connection is returned for the caller to close, nil when it was offline. A
+// flok linking with a token from the config cannot be revoked here (the token is in the relay's
+// config); offline, it is dropped from the view. The reason it could not be done is returned as
+// text.
+func (s *Server) forgetInstance(t *tenant, nameOrID string) (wire.InstanceInfo, frameConn, string) {
 	s.mu.Lock()
 	in := t.instances[nameOrID]
 	rec, hasRec := s.istore.find(t.id, nameOrID)
@@ -375,46 +439,29 @@ func (s *Server) forgetInstance(t *tenant, nameOrID, reason string) (wire.Instan
 	}
 	if in == nil && !hasRec {
 		s.mu.Unlock()
-		return wire.InstanceInfo{}, "no flok " + nameOrID + " in " + t.Name() + " (flok link list)"
+		return wire.InstanceInfo{}, nil, "no flok " + nameOrID + " in " + t.Name() + " (flok link list)"
 	}
 	if in != nil && in.rec == nil && !hasRec && in.online {
 		s.mu.Unlock()
-		return wire.InstanceInfo{}, in.name + " links with a token from the relay's config: take the token out there, or set another on that flok"
+		return wire.InstanceInfo{}, nil, in.name + " links with a token from the relay's config: take the token out there, or set another on that flok"
 	}
-	var info wire.InstanceInfo
-	var conn frameConn
-	liveRec := ""
+	info := rec.info()
 	if in != nil {
 		info = in.info()
-		if in.online {
-			conn = in.conn
-		}
-		if in.rec != nil {
-			liveRec = in.rec.ID
-		}
-		for id, ch := range in.pending {
-			ch <- "the instance was forgotten"
-			delete(in.pending, id)
-		}
-		delete(t.instances, in.name)
-		delete(t.codes, in.name)
-		s.fanout(t, wire.Frame{Type: wire.TypeInstance, Instance: in.name, Inst: &wire.Instance{Name: in.name, Since: time.Now(), Gone: true}})
-		s.liveSoonLocked(t)
-		s.syncSoonLocked(t)
-	} else {
-		info = rec.info()
 	}
 	s.mu.Unlock()
-	if hasRec {
-		s.istore.remove(rec.ID)
+	// the keys first: a link that signs in with one from here on is refused (register looks again),
+	// one that got in before is dropped below
+	if err := s.istore.removeNamed(t.id, info.Name); err != nil {
+		s.cfg.Logf("instance %s not forgotten: %v", info.Name, err)
+		return wire.InstanceInfo{}, nil, notForgotten(info.Name, err)
 	}
-	if liveRec != "" && liveRec != rec.ID {
-		s.istore.remove(liveRec)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if in == nil || t.instances[info.Name] != in {
+		return info, nil, ""
 	}
-	if conn != nil {
-		_ = conn.Close(websocket.StatusPolicyViolation, reason)
-	}
-	return info, ""
+	return info, s.dropInstanceLocked(in), ""
 }
 
 // tenantOp answers an admin instance's tenant frame: the tenants and their counts, one tenant's
@@ -464,12 +511,15 @@ func (s *Server) tenantOp(in *instance, gen uint64, id string, q wire.Tenant, ad
 				why = err.Error()
 			} else {
 				s.cfg.Logf("tenant %s (%s) made by %s", rec.Name, rec.ID, in.label())
+				s.tenantLocked(rec.ID).fresh = true
 			}
 		}
-		var t *tenant
 		if why == "" {
-			t = s.tenantLocked(rec.ID)
+			t := s.tenantLocked(rec.ID)
 			why = s.approveJoinLocked(j, t, "admin "+in.name)
+			if why != "" {
+				s.dropFreshLocked(t)
+			}
 		}
 		if why == "" {
 			info, p := s.tenantInfoLocked(rec, false), j.info
@@ -506,8 +556,10 @@ func (s *Server) tenantOp(in *instance, gen uint64, id string, q wire.Tenant, ad
 		case rec.ID == DefaultTenant:
 			reply.Error = "the relay's own tenant stays: it is where the config's tokens link in"
 		default:
-			info := s.removeTenant(rec, in)
-			reply.Tenant.Tenant = &info
+			info, why := s.removeTenant(rec, in)
+			if reply.Error = why; why == "" {
+				reply.Tenant.Tenant = &info
+			}
 		}
 	default:
 		reply.Error = "unknown tenant request " + q.Op
@@ -536,29 +588,36 @@ func (s *Server) tenantInfoLocked(rec tenantRec, members bool) wire.TenantInfo {
 }
 
 // removeTenant takes a tenant out with everything it holds: its floks' keys and links, its
-// phones' keys, devices and streams.
-func (s *Server) removeTenant(rec tenantRec, by *instance) wire.TenantInfo {
+// phones' keys, devices and streams. It stops at the first of them the files keep and says so as
+// text: asked again, it goes on from there.
+func (s *Server) removeTenant(rec tenantRec, by *instance) (wire.TenantInfo, string) {
 	s.mu.Lock()
 	info := s.tenantInfoLocked(rec, true)
 	t := s.tenants[rec.ID]
 	s.mu.Unlock()
 	for _, f := range info.Floks {
-		if t != nil {
-			_, _ = s.forgetInstance(t, f.Name, "forgotten: the tenant was removed from the relay")
+		_, conn, _ := s.forgetInstance(t, f.Name) // a reason other than a failed save (it went meanwhile) is no obstacle
+		if conn != nil {
+			go conn.Close(websocket.StatusPolicyViolation, "forgotten: the tenant was removed from the relay")
 		}
 	}
-	for _, r := range s.istore.list(rec.ID) { // records no live instance carried
-		s.istore.remove(r.ID)
+	if left := s.istore.list(rec.ID); len(left) > 0 {
+		return info, "tenant " + rec.Name + " is not removed: the relay could not save its files (its log says why); " + left[0].Name + " is still in it"
 	}
 	for _, p := range info.PhoneList {
-		_, _ = s.forgetPhone(p.ID)
+		if _, _, err := s.forgetPhone(p.ID); err != nil {
+			return info, "tenant " + rec.Name + " is not removed: " + notForgotten(p.Name, err)
+		}
+	}
+	if err := s.tstore.remove(rec.ID); err != nil {
+		s.cfg.Logf("tenant %s (%s) not removed: %v", rec.Name, rec.ID, err)
+		return info, "tenant " + rec.Name + " is empty but not removed: the relay could not save it (" + err.Error() + ")"
 	}
 	s.mu.Lock()
 	delete(s.tenants, rec.ID)
 	s.mu.Unlock()
-	s.tstore.remove(rec.ID)
 	s.cfg.Logf("tenant %s (%s) removed by %s: %d floks, %d phones", rec.Name, rec.ID, by.label(), info.Instances, info.Phones)
-	return info
+	return info, ""
 }
 
 // newRequestID is an id for a join or a joined flok: 12 hex digits, like a request id in flok.

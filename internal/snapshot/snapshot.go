@@ -32,11 +32,13 @@ type Agent struct {
 	State       agent.State `json:"state"`
 	Reason      string      `json:"reason,omitempty"`
 	Form        *agent.Form `json:"form,omitempty"` // a question's form, for the phone to render and answer
+	Ask         string      `json:"ask,omitempty"`  // a permission: what the tool wants to do, whole, for the phone's Approve
 	Tool        string      `json:"tool,omitempty"`
 	Detail      string      `json:"detail,omitempty"`
 	Unseen      int         `json:"unseen"`
 	StateSince  time.Time   `json:"state_since"`
 	HasHooks    bool        `json:"has_hooks"`
+	Stale       bool        `json:"stale,omitempty"` // as last seen: its host is not connected right now
 }
 
 type Session struct {
@@ -64,6 +66,28 @@ type Host struct {
 	Front   bool   `json:"front"`   // its work pane is next to the sidebar
 }
 
+// StateLabel is a connection state in words, the same in the sidebar, the menus and the menu bar.
+func (h Host) StateLabel() string { return StateLabel(h.State) }
+
+// StateLabel is Host.StateLabel for a state on its own.
+func StateLabel(state string) string {
+	switch state {
+	case "disabled":
+		return "off"
+	case "auth":
+		return "needs auth"
+	case "hostkey":
+		return "host key"
+	case "noflok":
+		return "no flok"
+	case "oldflok":
+		return "old flok"
+	case "noserver":
+		return "no tmux server"
+	}
+	return state
+}
+
 type Snapshot struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	SidebarPID int       `json:"sidebar_pid"`
@@ -78,6 +102,9 @@ type Snapshot struct {
 	Hosts             []Host `json:"hosts,omitempty"` // remote hosts, in registry order
 	FrontHost         string `json:"front_host,omitempty"`
 	Link              *Link  `json:"link,omitempty"` // the relay link ([link] url), absent without one
+	// Messages are the footer's warnings, most severe first: the keybinds popup, a process of
+	// its own, lists them all. In the file only, never on the relay link.
+	Messages []string `json:"messages,omitempty"`
 }
 
 // Link is the state of the instance's connection to its relay (flok on the phone).
@@ -106,9 +133,13 @@ func FromMerge(s merge.Snapshot) Snapshot {
 	out := Snapshot{SidebarPID: os.Getpid(), Unseen: s.Unseen,
 		Focus: Focus{Host: s.Focus.Host, SessionName: s.Focus.SessionName, PaneID: s.Focus.PaneID}}
 	for _, a := range s.Agents {
-		out.Agents = append(out.Agents, Agent{PaneID: a.PaneID, Host: a.Host, SessionID: a.SessionID, SessionName: a.SessionName,
+		ask := a.Ask
+		if a.State != agent.Blocked { // the merge moved on before the hooks did
+			ask = ""
+		}
+		out.Agents = append(out.Agents, Agent{Ask: ask, PaneID: a.PaneID, Host: a.Host, SessionID: a.SessionID, SessionName: a.SessionName,
 			WindowID: a.WindowID, Name: a.Name, Kind: a.Kind, State: a.State, Reason: a.Reason, Form: a.Form, Tool: a.CurrentTool,
-			Detail: a.ToolDetail, Unseen: a.Unseen, StateSince: a.StateSince, HasHooks: a.HasHooks})
+			Detail: a.ToolDetail, Unseen: a.Unseen, StateSince: a.StateSince, HasHooks: a.HasHooks, Stale: a.Stale})
 	}
 	for _, sp := range s.Spaces {
 		out.Sessions = append(out.Sessions, Session{ID: sp.SessionID, Host: sp.Host, Name: sp.SessionName, Rollup: sp.Rollup, Agents: sp.AgentCount})

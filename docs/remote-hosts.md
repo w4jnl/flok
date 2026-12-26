@@ -83,6 +83,14 @@ outer tmux -L flok                                         ┌──────
            merge.Federate ◄── snap / event ── goto / seen ►└───────────────────────────┘
 ```
 
+A host that drops out of reach keeps its agents in the list for ten minutes: grey, standing
+still and marked `stale` (a `?` on the rail), as they were when the connection was lost. One that
+waited for you then still counts as waiting. A jump or an answer to a stale agent says that the
+host is not connected. They are current again with the host's first fresh view; what finished
+meanwhile is announced then, what was announced before is not repeated. A host whose tmux server
+is gone, that has to be set right first (`needs auth`, `host key`, `no flok`) or that you
+disconnect shows no agents.
+
 ## The work pane of a host
 
 Every enabled host keeps a persistent `ssh -t … tmux attach` pane parked in a hidden window of
@@ -96,6 +104,9 @@ reconnects with a backoff of 1, 2, 4 … 30 s; `needs auth`, `host key`, `no flo
 serves that host) every 10 s. A laptop going to sleep ends the dead ssh within about 45 s; the
 host's `flok serve` exits on the closed pipe and its hooks play there again.
 
+The pane notes its own client in the host's tmux server (a user option `@flok-client-…`), so
+that a jump moves the pane you see here and not another terminal attached to the same host.
+
 ## Moving between servers
 
 Navigation crosses hosts: `prefix o` goes to the agent needing you on any host, `1`-`9`, a
@@ -105,7 +116,8 @@ agents of the host in front, so a step never swaps the work pane. `flok host fro
 servers` (`prefix @`; `flok menu agents` and `flok menu sessions` are its siblings on `prefix A`
 and `prefix S`, each menu linking to the other two) shows a tmux menu of them, the menu bar's
 servers block does the same with a click, and the same keys work with a remote server in front.
-Every switch
+When a jump
+fails on the host (the pane is gone), the footer says so. Every switch
 flashes `flok: now on <server>` on the status line of the server that came to the front, the
 one the work pane shows.
 
@@ -127,6 +139,14 @@ at once; on a plain host it sets a tmux user option that the next poll picks up 
 second). Either way the local sidebar runs the same `flok toggle|hide|focus|jump|next|menu …|
 host …|keep-awake|link` the local binding would. `[hosts] keys = false` turns it off. `prefix ?`
 stays the remote tmux's own list-keys.
+
+## Answers from the phone
+
+An answer from the phone to an agent on a host is typed there. A host gets 5 seconds to confirm
+it, 30 for a question form, and 30 more for every file. An answer that a plain host did not
+begin with in time is dropped and says `not sent`; one that may have been typed says `sent, but
+not confirmed`: look at the screen before you send it again. Files that together exceed about
+3 MB need a flok on the host that is as new as this one (`flok host install <name>`).
 
 ## Security
 

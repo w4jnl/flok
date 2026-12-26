@@ -41,7 +41,7 @@ func sidebarDeps(cfg config.Config) ui.Deps {
 		}
 	}
 	if cfg.Agents.ScreenRules != "never" {
-		d.Rules = rules.Load(cfg.Agents.ManifestDir, cfg.Agents.UseHerdrCache)
+		d.Rules = rules.Load(cfg.Agents.ManifestDir)
 	}
 	if o := tmux.FromEnv(); o != nil && os.Getenv("FLOK_OUTER") != "" {
 		d.Outer = o.SetVersion(ver)
@@ -95,6 +95,7 @@ func runSidebar(cfg config.Config) int {
 	// the keys of [keys] map, which take whatever they held
 	extra, badMap := remote.KeyMap(cfg.Keys.Map)
 	installed, conflicts, stale := remote.InstallLocalKeys(deps.Inner, config.StateDir(), deps.Bin, cfg.Keys.Bind, extra)
+	deps.Notices = append(deps.Notices, cfg.Warnings...) // misspelt keys and values in config.toml
 	if len(badMap) > 0 {
 		deps.Notices = append(deps.Notices, "[keys] map: not a flok command: "+strings.Join(badMap, ", "))
 	}

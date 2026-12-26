@@ -4,6 +4,89 @@ User-facing changes per release, newest first. `scripts/release.sh` refuses to t
 that has no section here and uses the section as the GitHub release notes, so every release
 updates this file first. Dates are the tag dates.
 
+## Unreleased
+
+**Answers from the phone**
+
+- **An answer only reaches the prompt it was for.** Approve on an old notification, or a key
+  tapped in a tunnel and sent minutes later, could land on whatever the agent asked by then. The
+  Mac now refuses it: "that prompt is gone".
+- **A text never approves a permission by accident.** Text sent to an agent that waits for a
+  permission ends with Enter, and Enter picks the highlighted Yes. The Mac refuses it unless you
+  confirm.
+- **Not sent, or sent but not confirmed: the difference is said.** Forms and files get more time.
+- **Large photos and PDFs reach agents on remote hosts.** Over about 3 MB they ended the
+  connection. The host needs this version too.
+
+**iPhone and iPad**
+
+- **A permission shows the whole command, with Approve and Deny,** above the agent's screen.
+- **Reply is gone from permission notifications,** where its Enter approved the prompt. The app
+  asks before it sends words to an agent that waits for one.
+- **What could not be sent stays in the reply field with the reason,** one draft per agent. An
+  answer from the Lock Screen that failed tells you.
+- **"Not connected · last update 14:02"** when the relay is away. An agent that ended says so.
+- **iPad: the agents on the left, the chosen one on the right.**
+- A pairing link asks before it replaces your relay.
+- Larger touch targets, better contrast, VoiceOver names for the keys, a failed agent with ✗
+  instead of ✓, and a layout that holds at the largest text sizes.
+
+**Hosts**
+
+- **A host that drops out of reach keeps its agents for ten minutes,** grey and marked stale, in the
+  sidebar, the menu bar and on the phone. A reconnect no longer repeats old notifications, and
+  what finished meanwhile is announced once.
+- A jump on a host moves the terminal you see in flok, not another one attached there, and
+  says so when it fails.
+
+**Sidebar**
+
+- Why a key did nothing stays in the footer for six seconds; the rail shows `!` for a message.
+- Panel headers count the rows out of view, orange when one of them waits for you.
+- The cursor stays on its agent when the list changes, and the current row's second line is
+  readable in dark mode.
+- The help lists all messages, explains the symbols and scrolls to its end.
+- Another tool finishing no longer clears a permission prompt that is still open. Names given
+  with `n` end with their tmux server, so a new pane does not inherit an old name.
+- `flok last session` right after a switch, or after a visit of less than a second, goes back; it
+  did nothing.
+
+**Commands and install**
+
+- **A typo in config.toml no longer breaks the agents.** Hooks go on with the defaults, and
+  `flok down`, `doctor` and `edit-config` keep working. Misspelt keys and values are named by
+  `flok doctor`, by `flok up` and in the footer.
+- **Copilot CLI no longer risks refusing every tool when flok is gone.** Run `flok install --copilot`
+  once. `flok install --remove` takes flok's hooks out again.
+- `flok install` changes Claude's settings.json only after a backup, keeps a symlink one, and
+  touches only flok's own hooks.
+- `--help` after any command explains it instead of running it, and an unknown flag is an error.
+  `flok toggle`, `hide`, `focus` and `reload` say when no sidebar runs.
+- A permission request for a very large file shows as blocked. A slow git repository no longer
+  holds up the agent's hooks.
+- Two settings are gone: `[bar] animate_ms` (the menu bar follows the sidebar's `spinner_ms`) and
+  `[agents] use_herdr_cache`. A config.toml that still has one works; `flok doctor` names it.
+
+**Menu bar**
+
+- The menu bar and `prefix A` list the agents in the sidebar's order, so `1`-`9` pick the same one.
+- It tells why a click failed, says "+N more", respects Reduce Motion and speaks to VoiceOver.
+- `flok down` never ends another program that got the old menu bar's process id.
+
+**Relay**
+
+- **"Needs you" pushes survive a dead connection to Apple:** the relay notices and sends again.
+- **Joining again, or `flok link forget`, ends every old key of that name,** also after a relay
+  restart. A forget the relay could not save is reported.
+- One phone can no longer hang the relay. Several agents finishing at once each get their
+  notification. Pushes say what is asked: "wants to run Bash".
+- The relay's files survive a power cut.
+
+**Releases**
+
+- Tarballs carry a build attestation: `gh attestation verify <file> -R w4jnl/flok`. A release is
+  tagged only after a green CI.
+
 ## 0.14.3 (2026-12-02)
 
 - **The Copilot CLI fix of 0.14.2 now works on Linux too.** There, Copilot CLI renames its main

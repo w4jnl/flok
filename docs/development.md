@@ -2,6 +2,9 @@
 
 [‹ README](../README.md)
 
+The rules are in [CLAUDE.md](../CLAUDE.md); how the parts work inside is in
+[architecture.md](architecture.md).
+
 ```sh
 make build             # bin/flok with the version stamped from git describe
 make test              # unit tests
@@ -62,5 +65,16 @@ app/ios                the iOS app (SwiftUI, XcodeGen); app/API.md its contract 
 deploy/relay           the relay's image, compose stack and example configs
 ```
 
-Releases: `scripts/release.sh <version>` runs the tests, tags, pushes, bumps the formula in
-[w4jnl/homebrew-tap](https://github.com/w4jnl/homebrew-tap) and creates the GitHub release.
+CI (`.github/workflows/ci.yml`) runs gofmt, `go vet`, staticcheck, the unit tests, the sleep lint and
+the end-to-end suites; `ios.yml` builds and tests the app on a simulator when the app, the wire
+frames or the snapshot changed. A `sleep` right before an `expect` in a suite fails
+`scripts/e2e/lint.sh`: poll with `expect_soon`, or mark a deliberate pause `# dwell`.
+
+Releases: `scripts/release.sh <version>` stops at the first thing that fails and can be run again.
+It runs the tests, bumps the version in the README and pushes that, waits for a green CI run on
+that commit (`FLOK_RELEASE_SKIP_CI=1` releases without one), tags and pushes the tag. The tag starts
+`release.yml`, which builds the tarballs and attests where they were built (`gh attestation verify
+<tarball> -R w4jnl/flok`), uploads them to a draft release, publishes it last, and pushes the relay's
+image. Only when that release is there with all its files does the script bump the formula in
+[w4jnl/homebrew-tap](https://github.com/w4jnl/homebrew-tap). The release notes are the version's
+section in `CHANGELOG.md`; without one it refuses.

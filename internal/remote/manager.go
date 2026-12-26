@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/w4jnl/flok/internal/agent"
@@ -37,6 +38,7 @@ type Msg struct {
 	Snap    *proto.Snapshot // a new merged view of the host
 	Event   *proto.Event    // a sound to play here
 	Request string          // a flok key pressed inside the host's tmux: toggle, hide, jump, …
+	Err     string          // something asked of the host failed there (a jump); the connection is fine
 	Screen  *proto.Screen   // a captured pane's screen (Capture), for the phone
 	Feed    *feed.Feed      // a captured pane's feed, for the phone
 	Report  *notes.Record   // a session's record from the host, for nt (Host left "" by the host; the sink sets the alias)
@@ -89,9 +91,11 @@ type Deps struct {
 	// StopTimeout bounds how long a replacement waits for the connection it replaces to tear
 	// down, and how long Close waits for all of them; 0 = 5 s.
 	StopTimeout time.Duration
-	Now         func() time.Time
-	Sleep       func(ctx context.Context, d time.Duration) bool // false when ctx ended; nil = timer
-	Debugf      func(string, ...any)
+	// AnswerWait bounds the wait for an answer's outcome; nil = answerWait.
+	AnswerWait func(answer.Answer) time.Duration
+	Now        func() time.Time
+	Sleep      func(ctx context.Context, d time.Duration) bool // false when ctx ended; nil = timer
+	Debugf     func(string, ...any)
 }
 
 // Manager keeps one connection per enabled host and reconciles them against the registry.
@@ -116,6 +120,9 @@ func New(d Deps) *Manager {
 	}
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.AnswerWait == nil {
+		d.AnswerWait = answerWait
 	}
 	if d.Sleep == nil {
 		d.Sleep = func(ctx context.Context, dur time.Duration) bool {
@@ -685,7 +692,7 @@ func (c *conn) attemptFull(ctx context.Context) (State, string) {
 		c.pending = nil
 		c.mu.Unlock()
 		for _, ch := range pending { // an answer in flight when the link dropped
-			ch <- errors.New("host " + c.host.Name + " went away")
+			ch <- unconfirmed("host " + c.host.Name + " went away")
 		}
 	}()
 	c.set(actx, Connected, "", time.Time{}, hello)
@@ -771,6 +778,10 @@ func (c *conn) attemptFull(ctx context.Context) (State, string) {
 					ch <- err
 				}
 			case proto.TypeError:
+				if failed, ok := strings.CutPrefix(f.Error, "goto: "); ok {
+					c.emit(actx, Msg{Host: c.host.Name, State: Connected, Err: failed})
+					continue
+				}
 				switch st, detail := classifyRemoteError(f.Error); st {
 				case Busy:
 					return st, detail
@@ -868,7 +879,8 @@ func (c *conn) attemptPlain(ctx context.Context) (State, string) {
 				keys.Rebind()
 			}
 		},
-		PollFloorMs: c.m.d.PlainPollFloorMs, ScreenFloorMs: c.m.d.PlainScreenFloorMs, Debugf: c.m.d.Debugf})
+		ClientOption: ClientOption(c.m.d.StateDir),
+		PollFloorMs:  c.m.d.PlainPollFloorMs, ScreenFloorMs: c.m.d.PlainScreenFloorMs, Debugf: c.m.d.Debugf})
 	defer p.Close()
 	cmds := make(chan func(), 16)
 	c.mu.Lock()
@@ -899,7 +911,9 @@ func (c *conn) attemptPlain(ctx context.Context) (State, string) {
 	return ClassifyErr(lastErr)
 }
 
-// countingClient ends a plain-mode session after limit consecutive failures.
+// countingClient ends a plain-mode session after limit consecutive failures of the link or of
+// the host's tmux server. A command that tmux itself refused (a pane that is gone) got an
+// answer, so the link is fine.
 type countingClient struct {
 	PlainClient
 	limit  int
@@ -909,15 +923,30 @@ type countingClient struct {
 
 func (c *countingClient) Run(args ...string) (string, error) {
 	out, err := c.PlainClient.Run(args...)
-	if err == nil {
+	if err == nil || !linkFailure(err) {
 		c.fails = 0
-		return out, nil
+		return out, err
 	}
 	c.fails++
 	if c.fails >= c.limit {
 		c.onFail(err)
 	}
 	return out, err
+}
+
+// linkFailure tells a dead link or tmux server from a tmux command that failed: ssh exits with
+// 255 (or is killed at its timeout), a shell without tmux with 127, tmux with 1 for both a
+// server that is gone and a target it cannot find.
+func linkFailure(err error) bool {
+	var ee *tmux.ExitError
+	if !errors.As(err, &ee) {
+		return true
+	}
+	switch Classify(ee.Code, ee.Stderr) {
+	case NoServer, Auth, HostKey:
+		return true
+	}
+	return ee.Code != 1 || strings.Contains(ee.Stderr, "error connecting to")
 }
 
 func (c *conn) goTo(session, window, pane string) error {
@@ -932,6 +961,7 @@ func (c *conn) goTo(session, window, pane string) error {
 			tty := p.Snap().Focus.ClientTTY
 			if err := nav.Go(client, tty, session, window, pane); err != nil {
 				c.m.debugf("%s: goto: %v", c.host.Name, err)
+				c.emit(context.Background(), Msg{Host: c.host.Name, State: Connected, Err: err.Error()})
 			} else if pane != "" {
 				p.MarkSeen(pane)
 			}
@@ -940,8 +970,27 @@ func (c *conn) goTo(session, window, pane string) error {
 	return errors.New("host " + c.host.Name + " is not connected")
 }
 
-// answerWait bounds how long an answer waits for the host to type it.
-const answerWait = 5 * time.Second
+// answerBase bounds how long an answer waits for the host to type it; answerWait adds what the
+// answer itself takes.
+const (
+	answerBase = 5 * time.Second
+	formWait   = 30 * time.Second // a form is driven key by key, with a look at the pane after each
+)
+
+// answerWait is how long to wait for an answer's outcome: each file crosses the link first.
+func answerWait(a answer.Answer) time.Duration {
+	files := len(a.Files)
+	if a.File != nil {
+		files++
+	}
+	d := answerBase
+	if a.Form != nil {
+		d = formWait
+	}
+	return d + time.Duration(files)*attachTimeout
+}
+
+func unconfirmed(why string) error { return errors.New(answer.Unconfirmed + ": " + why) }
 
 // attachTimeout bounds sending a file to a plain-mode host.
 const attachTimeout = 30 * time.Second
@@ -982,7 +1031,41 @@ func (c *conn) saveRemote(f answer.File) (string, error) {
 	return path, nil
 }
 
+// checkSize refuses an answer the host's serve could not read: a frame over its limit would end
+// the session instead of failing.
+func (c *conn) checkSize(a answer.Answer, hello *proto.Hello) error {
+	if len(a.Files) == 0 && a.File == nil {
+		return nil // text and keys are bounded far below
+	}
+	line, err := json.Marshal(proto.Frame{Type: proto.TypeAnswer, ID: "00000000-00000000", Answer: &a})
+	switch {
+	case err != nil:
+		return err
+	case len(line) > proto.MaxAnswerLine:
+		return errors.New("the files are too large to send at once")
+	case len(line) > proto.MaxLine && !hello.Has(proto.FeatureBigFrames):
+		ver := ""
+		if hello != nil && hello.Version != "" {
+			ver = " " + strings.TrimPrefix(hello.Version, "v")
+		}
+		return fmt.Errorf("flok%s on %s cannot take files this large: upgrade flok there (flok host install %s)", ver, c.host.Name, c.host.Name)
+	}
+	return nil
+}
+
 func (c *conn) answer(a answer.Answer) error {
+	c.mu.Lock()
+	full, hello := c.send != nil, c.status.Hello
+	c.mu.Unlock()
+	if full {
+		if err := c.checkSize(a, hello); err != nil {
+			return err
+		}
+	}
+	// queued → begun, or queued → cancelled when the wait ends first: a plain-mode answer that
+	// waited too long behind a slow command must not be typed after the sender was told it failed
+	const queued, begun, cancelled = 0, 1, 2
+	var phase atomic.Int32
 	c.mu.Lock()
 	send, cmds, client, p := c.send, c.cmds, c.client, c.poller
 	ch := make(chan error, 1)
@@ -1003,6 +1086,9 @@ func (c *conn) answer(a answer.Answer) error {
 		}
 	case cmds != nil:
 		if err := c.enqueue(cmds, func() {
+			if !phase.CompareAndSwap(queued, begun) {
+				return
+			}
 			err := TypeAnswer(client, p.Snap(), a, func(f answer.File) (string, error) { return c.saveRemote(f) })
 			if err == nil {
 				p.MarkSeen(a.Pane)
@@ -1017,11 +1103,15 @@ func (c *conn) answer(a answer.Answer) error {
 	select {
 	case err := <-ch:
 		return err
-	case <-time.After(answerWait):
+	case <-time.After(c.m.d.AnswerWait(a)):
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
-		return errors.New("host " + c.host.Name + " did not answer in time")
+		late := "host " + c.host.Name + " did not answer in time"
+		if send == nil && phase.CompareAndSwap(queued, cancelled) {
+			return errors.New("not sent: " + late)
+		}
+		return unconfirmed(late)
 	}
 }
 
@@ -1049,7 +1139,7 @@ func (c *conn) setVisible(on bool) {
 	c.mu.Unlock()
 	switch {
 	case send != nil && !dup:
-		_ = send(proto.Frame{Type: proto.TypeVisible, On: on})
+		_ = send(proto.Frame{Type: proto.TypeVisible, On: on, Client: ClientOption(c.m.d.StateDir)})
 	case client != nil:
 		_ = state.New(hosts.Dir(c.m.d.StateDir, c.host.Name)).SetTerminalFocus(on)
 	}
@@ -1076,5 +1166,5 @@ func (s Status) MarshalJSON() ([]byte, error) {
 		Hello   *proto.Hello `json:"hello,omitempty"`
 		Agents  int          `json:"agents"`
 	}
-	return json.Marshal(out{s.Host, s.Mode, s.State, s.Detail, s.Since, s.RetryAt, s.Hello, s.Agents})
+	return json.Marshal(out(s))
 }

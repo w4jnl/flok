@@ -2,8 +2,10 @@ package poller
 
 import (
 	"context"
+	"errors"
 	"os"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -242,7 +244,7 @@ func TestRunMergesAndStops(t *testing.T) {
 // with the title known now.
 func TestLateScreenSampleFollowsTheTitle(t *testing.T) {
 	p, ft := newTestPoller(t)
-	p.d.Rules, p.d.Adapters = rules.Load("", false), agent.Enabled(p.d.Cfg.Agents.Enabled)
+	p.d.Rules, p.d.Adapters = rules.Load(""), agent.Enabled(p.d.Cfg.Agents.Enabled)
 	var fp uint64
 	snap := func(title string) SnapshotMsg {
 		fp++
@@ -275,5 +277,67 @@ func TestLateScreenSampleFollowsTheTitle(t *testing.T) {
 	p.ApplyScreen(msg)
 	if r := p.screen["%1"]; r.State != agent.Idle {
 		t.Fatalf("unchanged title: %+v", r)
+	}
+}
+
+// A corrected record keeps nothing of the state it left: a question form left behind would
+// still be offered on the phone.
+func TestCorrectionClearsTheForm(t *testing.T) {
+	p, _ := newTestPoller(t)
+	p.d.Store = state.New(t.TempDir())
+	since := time.Now().Add(-time.Minute).Round(0)
+	_, _, _ = p.d.Store.Update("%1", func(a *agent.Agent) state.Effects {
+		*a = agent.Agent{PaneID: "%1", State: agent.Blocked, StateSince: since, Reason: "question", Form: &agent.Form{}, CurrentTool: "x", TurnStarted: since}
+		return state.Effects{}
+	})
+	p.persistCorrection(merge.Correction{PaneID: "%1", From: agent.Blocked, Since: since, Reason: "prompt gone"})
+	a := p.d.Store.LoadAgents()["%1"]
+	if a.State != agent.Idle || a.Form != nil || a.Reason != "" || a.CurrentTool != "" || !a.TurnStarted.IsZero() || !a.StateSince.After(since) {
+		t.Fatalf("record %+v", a)
+	}
+}
+
+// failingTmux answers like the fake until fail is set.
+type failingTmux struct {
+	*tmuxtest.Fake
+	fail atomic.Bool
+}
+
+func (f *failingTmux) Run(args ...string) (string, error) {
+	if f.fail.Load() {
+		return "", errors.New("no server running")
+	}
+	return "S\x1f$1\x1fmain\x1f/\x1f1\x1f1\x1f1\x1f1\x1f42\x1f7\n", nil
+}
+
+// While the poll fails nothing is announced, not even for a store change; the poll that works
+// again announces the view although nothing in it changed.
+func TestRunAnnouncesTheRecovery(t *testing.T) {
+	p, ft := newTestPoller(t)
+	c := &failingTmux{Fake: ft}
+	p.d.Tmux, p.d.Cfg.Sidebar.PollMs = c, 200
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	views := make(chan merge.Snapshot, 16)
+	cmds := make(chan func())
+	go func() { _ = RunLoop(ctx, p, func(s merge.Snapshot) { views <- s }, cmds) }()
+	if s := <-views; s.Server != "42.7" {
+		t.Fatalf("server %q", s.Server)
+	}
+	c.fail.Store(true)
+	for p.PollError() == nil {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cmds <- func() { p.lastFP = 0 } // the rebuild after it merges again
+	select {
+	case <-views:
+		t.Fatal("a view was announced while the poll failed")
+	case <-time.After(300 * time.Millisecond):
+	}
+	c.fail.Store(false)
+	select {
+	case <-views:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the recovery was not announced")
 	}
 }

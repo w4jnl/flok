@@ -39,14 +39,14 @@ phone's key is as valid as an unlocked one's, and revoking stays `flok phone for
 
 | call | body | answer |
 |---|---|---|
-| `GET /healthz` | | `{"ok":true,"service":"flok-relay","version","instances","online","push","uptime_s"}` |
+| `GET /healthz` | | `{"ok":true,"service":"flok-relay","version","instances","online","tenants","push","uptime_s"}` |
 | `POST /api/pair` | `{"code","name"?}` | 201 `{"token","phone":{"id","name"},"tenant":{"id","name"},"relay":{"version"}}`; 400 `{"error"}` for a code unknown, used or expired; 429 + `Retry-After` after too many wrong codes from one address |
 | `GET /api/enroll/code/{code}` | | `{"pending":{"name","hostname"?,"version"?,"from"?,"started","expires_at"},"tenant":{"id","name"}}`: the flok waiting with that code (`flok link join` on a Mac); 404 `{"error"}` for none, and after a few wrong codes from this key |
 | `POST /api/enroll/approve` | `{"code"}` | the same object: that flok may join this phone's tenant (the Mac confirms and takes its key by itself); 409 `{"error"}` for a code nobody waits with, one approved already, or a flok of that name online in the tenant |
 | `POST /api/enroll` | `{"name","hostname"?,"version"?}` | the joining flok's own calls, no token: 201 `{"id","secret","code","expires_at","poll_s"}`; then `GET /api/enroll/{id}` (bearer: the secret; held up to 20 s) → `{"status":"pending"\|"approved","tenant"?,"approved_by"?}`, 410 declined or expired; `POST /api/enroll/{id}/accept` → 201 `{"token","pin","tenant","instance":{"id","name"},"approved_by"}`; `DELETE /api/enroll/{id}` withdraws |
 | `GET /api/instances` | | an `instances` frame (below) |
-| `POST /api/answer` | `{"instance","pane","text"?,"keys"?,"files"?}` | `{"ok":true}`, or `{"error"}` with 400 (refused by the relay) / 502 (refused or unreachable instance) |
-| `POST /api/seen` | `{"instance","pane"}` | `{"ok":true}` or `{"error"}` |
+| `POST /api/answer` | `{"instance","pane","text"?,"keys"?,"files"?,"form"?,"expect"?,"force"?}` | `{"ok":true}`, or `{"error"}` with 400 (refused by the relay) / 502 (refused or unreachable instance: nothing was typed, or for a form what the error says), or 504 `{"error","unconfirmed":true}` (sent, no word back: it may have been typed) |
+| `POST /api/seen` | `{"instance","pane"}` | `{"ok":true}` or `{"error"}`, as above |
 | `GET /api/devices` | | `{"devices":[{"token":"short…","name","sandbox","added","prefs"?,"phone"?}],"push":bool}`; `phone` is the id of the pairing that registered it |
 | `POST /api/devices` | `{"token","name"?,"sandbox"?,"prefs"?}` | `{"ok":true,"push":bool}`; `token` is the platform push token (APNs hex, later an FCM token); a registration without `prefs` keeps the device's |
 | `PUT /api/devices/{token}/prefs` | `Prefs` | `{"ok":true}`; 404 for a device the relay does not know (register again) |
@@ -55,8 +55,9 @@ phone's key is as valid as an unlocked one's, and revoking stays `flok phone for
 | `GET /api/screen?instance=…&pane=…` | | `{"pane","text"}`: one look at a pane (the relay subscribes, waits up to 4 s for the screen, lets go); 502 offline, 504 no screen in time |
 | `GET /api/ws` | WebSocket | the live stream |
 
-`/api/answer` waits for the instance to confirm (up to 8 s), so a 200 means the keys were
-typed. An **answer** is `text` (typed first: printable characters, tabs and newlines, at most
+`/api/answer` waits for the instance to confirm, so a 200 means the keys were typed: up to 8 s, 30 s
+for a form, 30 to 60 s with files depending on their size; give the call a longer timeout than
+that. An **answer** is `text` (typed first: printable characters, tabs and newlines, at most
 8000; one line of up to 200 characters is typed as keys, anything longer or with a newline is
 pasted through a tmux buffer as one bracketed paste, so an agent takes it as a paste and not
 as lines sent one by one), `keys` (then, in order, at most 8 of `Enter Escape Tab BTab Up Down
@@ -74,6 +75,33 @@ The pane must be an agent pane in the instance's view. `pane` is a pane ref: `%1
 instance's own tmux, `beta:%12` for a pane on its remote host `beta` (compose it from an
 agent's `host` and `pane_id`). An answer on the WebSocket is the same without `files` (its
 frames are small; files go over HTTP).
+
+**What the answer is for.** `expect` is `{"state","reason"?,"since"?}`: the agent's `state`, `reason`
+and `state_since` as the app showed them when the user answered (from a push: `blocked`, its
+`reason` and `since`). The instance compares before it types. An answer to a prompt (`state`
+`blocked`) needs that very prompt, by reason and time; one written while the agent asked nothing is
+not typed into a prompt that came up since. Send it with every answer; without it the instance
+types into whatever is there. An instance without `expect` among its `features` does not check.
+
+A text of more than one character followed by `Enter`, or files with it, is refused while the agent
+waits for a permission: the menu ignores the words and Enter takes the highlighted choice, *Yes*.
+`"force": true` types it all the same; send it only after asking the user. Keys alone (`Enter`,
+`Escape`) and one-character choices (`1`, `y`) are not affected.
+
+Refusals of an instance (502, or the ack's `error`) are meant to be shown as they are:
+
+| `error` | |
+|---|---|
+| `not sent: that prompt is gone, look at the agent again` | `expect` named another prompt, or the agent went on |
+| `not sent: the agent asks something by now, look at it first` | `expect` said it asked nothing |
+| `not sent: the agent waits for a permission, and Enter after a text would pick the highlighted choice` | without `force` |
+| `not sent: <name> is not keeping up, try again` | the relay's, the link is being renewed |
+| `<name> is offline`, `<name> is switched off (flok link on there)`, `no instance <name>` | the relay's |
+
+**Unconfirmed.** When the instance does not confirm in time, or its link drops while it types, the
+call ends with 504 and `{"error":"sent, but <name> did not confirm it: look at the agent before
+sending again","unconfirmed":true}`. The answer may have arrived: never repeat it on your own, show
+the agent. Every other error is a refusal.
 
 A **form answer** answers the question form an agent shows (an agent with `reason`
 `question` and a `form`, below): `{"instance","pane","form":{"answers":[{"selected":[0,2],
@@ -99,10 +127,10 @@ Relay → app:
 ```
 {"type":"instances","instances":[Instance…],"tenant_info":{"id","name"}}   on connect: every instance of this phone's tenant, and the tenant (sent again when it is renamed)
 {"type":"instance","instance":"home","inst":Instance} one changed: online/offline, a new snapshot
-{"type":"event","instance":"home","event":{"pane","host"?,"agent","kind","reason"?,"at"}}
+{"type":"event","instance":"home","event":{"pane","host"?,"agent","kind","reason"?,"question"?,"since"?,"at"}}
 {"type":"screen","instance":"home","screen":{"pane","text"}}   while subscribed, when it changed
 {"type":"feed","instance":"home","feed":{"pane","reset"?,"note"?,"items"?:[Item…]}}   while subscribed: the agent's feed (below)
-{"type":"ack","id","instance","error"?}             the outcome of an answer / seen sent on the socket
+{"type":"ack","id","instance","error"?,"unconfirmed"?}   the outcome of an answer / seen sent on the socket
 ```
 
 The **feed** is the readable view of an agent's session, read from its transcript on the
@@ -122,11 +150,14 @@ App → relay:
 
 ```
 {"type":"subscribe","instance":"home","pane":"%12","on":true|false}
-{"type":"answer","id":"…","instance":"home","answer":{"pane","text"?,"keys"?}}   same as POST /api/answer, acked
+{"type":"answer","id":"…","instance":"home","answer":{"pane","text"?,"keys"?,"form"?,"expect"?,"force"?}}   same as POST /api/answer, acked
 {"type":"seen","id":"…","instance":"home","pane":"%12"}
 ```
 
-Subscriptions end with the socket. Unknown frame types and fields must be ignored on both
+Subscriptions end with the socket, and with an instance that is `gone`. One socket may watch 32 panes
+at a time; a subscription beyond that, or for something that is not a pane ref, is ignored. A
+client that reads too slowly for what it watches is disconnected rather than left with gaps:
+connect again, and the current state comes from the start. Unknown frame types and fields must be ignored on both
 sides; additions keep the protocol compatible.
 
 `Instance`:
@@ -136,11 +167,12 @@ sides; additions keep the protocol compatible.
 ```
 
 `gone` (in an `instance` frame) means the flok was forgotten on the relay (`flok link forget`,
-or its tenant removed): drop it from the list, its events with it.
+or its tenant removed): drop it from the list, its events with it. A flok that joined by code is
+listed from then on, offline without a `snap` until it links (again).
 
 `features` is what the instance's link can do: `answer`, `screen`, `long-text` (an answer's
 text may be long and multi-line), `files` (an answer may carry files), `form` (a question
-form may be answered as choices), `feed` (a subscription brings the agent's feed besides its
+form may be answered as choices), `expect` (an answer's `expect` is checked), `feed` (a subscription brings the agent's feed besides its
 screen); absent for an older flok, which takes a one-line text of at most 200 characters and
 no files.
 
@@ -156,16 +188,22 @@ offline:
 {"updated_at","unseen":int,
  "focus":{"host"?,"session_name"?,"pane_id"?},
  "agents":[{"pane_id","host"?,"session_id","session_name","window_id","name","kind",
-            "state":"working|blocked|paused|done|idle|unknown","reason"?,"form"?,"tool"?,"detail"?,
-            "unseen":int,"state_since":time,"has_hooks":bool}],
+            "state":"working|blocked|paused|done|idle|unknown","reason"?,"form"?,"ask"?,"tool"?,"detail"?,
+            "unseen":int,"state_since":time,"has_hooks":bool,"stale"?:bool}],
  "sessions":[{"id","host"?,"name","rollup"?,"agents":int}],
  "hosts":[{"name","mode","state","detail"?,"agents","pending","front"}],   absent without remote hosts
  "front_host"?, "keep_awake"?, "link":{"state","detail"?,"since","url"}}
 ```
 
+`ask` is what the tool a permission is about wants to do, whole (a command with its line breaks, a
+path, an address, at most 2000 characters): show it next to Approve. `tool` and `detail` are the last tool
+started, shortened for a row, and may be another tool's. `stale`: the agent's host is not
+connected, this is the last that was seen of it; an answer to it is refused.
+
 `event.kind` is `blocked`, `done` or `error`; `reason` for a block is `permission:<tool>`,
 `question`, or another wait; an event for a question carries `question`, the first question in
-a line, for a notification's body. Agents are in the sidebar's order (sessions, then window and
+a line, for a notification's body; `since` is when the agent came into this state, for the
+answer's `expect`. Agents are in the sidebar's order (sessions, then window and
 pane); sort by `state` priority blocked < done < working < paused < idle for a "needs you" view.
 
 An agent blocked by a question whose form the instance's hook saw (Claude Code's
@@ -179,12 +217,13 @@ keys. The form goes with the block: it is absent once the agent moves on.
 
 The relay sends one alert per event to every registered device whose `prefs` want it, worded
 like the sidebar: title = the agent, subtitle `<instance>[ / <host>][ · <session>]`, body with
-the sidebar's glyph, `● needs you: perm:Bash` / `● needs you: <reason>` / `✓ done` / `✗ failed`;
+the sidebar's glyph, `● wants to run Bash` / `● wants to use <tool>` / `● needs a permission` (a
+permission prompt), `● needs you: <question or reason>`, `✓ done`, `✗ failed`;
 `thread-id` = instance, `collapse-id` = `<instance>:<pane>`, badge = unseen over all instances
 not switched off
 (muted or not), `mutable-content` (the iOS service extension adds the state tile), and the
-custom keys `instance`, `pane`, `kind`, `reason`, `agent`, `host`, `session`, `push_kind` for
-the app to act on. Categories: `FLOK_PERMISSION` (a permission prompt; the iOS app offers
+custom keys `instance`, `pane`, `kind`, `reason`, `agent`, `host`, `session`, `push_kind`,
+`question` and `since` (the event's, for the answer's `expect`) for the app to act on. Categories: `FLOK_PERMISSION` (a permission prompt; the iOS app offers
 Approve = `Enter`, Deny = `Escape`, Reply… = the system's text field, dictation included, its
 text then `Enter`, Mute 1 h), `FLOK_QUESTION` (Reply…, Mute 1 h), `FLOK_DONE` (Reply…, Mark
 seen, Mute 1 h). Sounds are the app's bundled `flok-request.caf` (permission, question,
@@ -220,7 +259,8 @@ notifications: the overview's next update carries them as its `alert` (`title` =
 which lights the activity up on the Lock Screen and expands the Dynamic Island, so a finish is
 one thing on the screen, not two. A badge-only push (an `alert` push with `badge` alone, which
 shows nothing) keeps the badge. Should that update fail, or the overview be gone by then, the
-notification goes after all. `"finished_as_notification": true` keeps them notifications;
+notification goes after all. Of several finishes in one update the overview shows one, a failure
+before a success, and the others are notifications. `"finished_as_notification": true` keeps them notifications;
 `permission` and `question` are always notifications (their actions, Focus).
 
 ## Live Activities (iOS: Dynamic Island, Lock Screen)

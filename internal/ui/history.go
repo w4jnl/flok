@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -17,8 +18,9 @@ const historyMax = 64
 // refederate calls it, and refederate runs after every merged poll, every host snapshot and
 // every front change, so tmux's own moves inside the work pane, flok's jumps and server swaps
 // all land here, each entry stamped with its server.
-func (m *Model) noteFocus() {
-	f := m.fed.Focus
+func (m *Model) noteFocus() { m.note(m.fed.Focus) }
+
+func (m *Model) note(f merge.Focus) {
 	if !f.Found || f.PaneID == "" {
 		return
 	}
@@ -95,7 +97,7 @@ func (m *Model) lastCmd(kind string) tea.Cmd {
 	switch kind {
 	case "pane", "window", "session", "agent", "server":
 	default:
-		m.errText = "last: session, window, pane, agent or server"
+		m.fail("last: session, window, pane, agent or server")
 		return nil
 	}
 	e, ok := m.lastTarget(kind)
@@ -104,7 +106,7 @@ func (m *Model) lastCmd(kind string) tea.Cmd {
 		if !ok { // no other server in the history yet: the one the last swap left, as `host last` does
 			rt, err := launcher.ReadRuntime()
 			if err != nil || rt.PreviousFront == "" {
-				m.errText = "last server: no previous server yet"
+				m.fail("last server: no previous server yet")
 				return nil
 			}
 			if host = rt.PreviousFront; host == agent.LocalHost {
@@ -112,30 +114,44 @@ func (m *Model) lastCmd(kind string) tea.Cmd {
 			}
 		}
 		if host == m.front {
-			m.errText = "last server: already on " + hostLabel(host)
+			m.fail("last server: already on " + hostLabel(host))
 			return nil
 		}
 		if _, known := m.hostSet.Get(host); !known && host != "" {
-			m.errText = "last server: no host " + host
+			m.fail("last server: no host " + host)
 			return nil
 		}
-		return m.frontCmd(host)
+		return m.frontCmd(host, false)
 	}
 	if !ok {
 		// nothing flok saw in this window or session: tmux's own memory of the local server
-		// still knows (moves from before flok started); a host's does not reach us
-		if cur := m.fed.Focus; (kind == "window" || kind == "pane") && cur.Found && cur.Host == "" && m.d.Inner != nil {
+		// still knows (moves from before flok started, a visit shorter than a poll); a host's does not reach us
+		cur := m.fed.Focus
+		if len(m.history) > 0 {
+			cur = m.history[0]
+		}
+		tty := m.fed.Focus.ClientTTY
+		if tty == "" {
+			tty = m.clientTTY
+		}
+		if (kind == "window" || kind == "pane" || kind == "session" && tty != "") && cur.Found && cur.Host == "" && m.d.Inner != nil {
 			inner, sess := m.d.Inner, cur.SessionID
 			return func() tea.Msg {
 				args := []string{"last-window", "-t", sess}
-				if kind == "pane" {
+				switch kind {
+				case "pane":
 					args = []string{"last-pane", "-t", sess + ":"}
+				case "session":
+					args = []string{"switch-client", "-l", "-c", tty}
 				}
 				_, err := inner.Run(args...)
+				if err != nil && kind == "session" {
+					err = errors.New("last session: nowhere to go back to yet")
+				}
 				return switchedMsg{err}
 			}
 		}
-		m.errText = fmt.Sprintf("last %s: nowhere to go back to yet", kind)
+		m.fail(fmt.Sprintf("last %s: nowhere to go back to yet", kind))
 		return nil
 	}
 	return m.gotoCmd(e.Host, e.SessionID, e.WindowID, e.PaneID, false)

@@ -221,7 +221,13 @@ func (m Model) viewFull() string {
 	}
 	sessions := "sessions"
 	if lay.hostsRows > 0 {
-		lines = append(lines, joinLR(hdr.Render("servers"), mark, w))
+		more := m.hiddenRows(panelHosts, m.hostRowCount(), lay.hostsRows, func(i int) bool {
+			if host, _ := m.hostAt(i); host != "" {
+				return m.remotes[host].snap.Unseen > 0
+			}
+			return m.local.Unseen > 0
+		})
+		lines = append(lines, joinLR(hdr.Render("servers"), joinHints(more, mark), w))
 		mark = ""
 		for r := 0; r < lay.hostsRows; r++ {
 			if i := m.offset[panelHosts] + r; i < m.hostRowCount() {
@@ -233,7 +239,15 @@ func (m Model) viewFull() string {
 		lines = append(lines, blank)
 		sessions = "sessions · " + hostLabel(m.front)
 	}
-	lines = append(lines, joinLR(hdr.Render(sessions), mark, w))
+	more := m.hiddenRows(panelSpaces, len(m.snap.Spaces), lay.spacesRows, func(i int) bool {
+		s := m.snap.Spaces[i]
+		return s.AgentCount > 0 && (s.Rollup == agent.Blocked || s.Rollup == agent.Done)
+	})
+	right := joinHints(more, mark)
+	if room := w - ansi.StringWidth(right) - 1; right != "" && room >= 8 { // a long host name gives way
+		sessions = ansi.Truncate(sessions, room, "…")
+	}
+	lines = append(lines, joinLR(hdr.Render(sessions), right, w))
 	for r := 0; r < lay.spacesRows; r++ {
 		if i := m.offset[panelSpaces] + r; i < len(m.snap.Spaces) {
 			lines = append(lines, m.spaceRow(i, w))
@@ -250,7 +264,13 @@ func (m Model) viewFull() string {
 	if m.d.Cfg.Sidebar.AgentOrder == "priority" {
 		order = "priority"
 	}
-	lines = append(lines, joinLR(title, dim.Render(order), w))
+	hidden := m.hiddenRows(panelAgents, len(m.snap.Agents), lay.agentsRows, func(i int) bool {
+		return m.snap.Agents[i].State == agent.Blocked || m.snap.Agents[i].Unseen > 0
+	})
+	if order != "" {
+		order = dim.Render(order)
+	}
+	lines = append(lines, joinLR(title, joinHints(order, hidden), w))
 	for r := 0; r < lay.agentsRows; r++ {
 		if i := m.offset[panelAgents] + r; i < len(m.snap.Agents) {
 			lines = append(lines, m.agentRow(i, w, lay.perAgent)...)
@@ -261,6 +281,9 @@ func (m Model) viewFull() string {
 		}
 	}
 	foot := m.footerLines(w)
+	if len(foot) > m.height { // a pane a line or two high: the end of the footer is all there is
+		foot = foot[len(foot)-m.height:]
+	}
 	for len(lines) < m.height-len(foot) {
 		lines = append(lines, blank)
 	}
@@ -297,10 +320,7 @@ func (m Model) spaceRow(i, w int) string {
 	s := m.snap.Spaces[i]
 	sel := m.panel == panelSpaces && m.cursor[panelSpaces] == i
 	base, lead := m.rowFrame(sel, s.Current)
-	glyph, col := "○", t.Comment
-	if s.AgentCount > 0 {
-		glyph, col = t.Glyph(s.Rollup, m.frame), t.StateColor(s.Rollup)
-	}
+	glyph, col := m.sessionGlyph(s)
 	nameStyle := base.Foreground(t.FG)
 	if sel && m.focused {
 		nameStyle = nameStyle.Foreground(t.Pink).Bold(true)
@@ -327,16 +347,40 @@ func (m Model) spaceRow(i, w int) string {
 	if gap < 0 {
 		gap = 0
 	}
-	row := lead + base.Foreground(col).Render(glyph) + base.Render(" ") +
+	row := lead + base.Foreground(t.On(base, col)).Render(glyph) + base.Render(" ") +
 		nameStyle.Render(name) + base.Render(strings.Repeat(" ", gap))
 	if branch != "" {
-		row += base.Render(" ") + base.Foreground(t.Comment).Render(branch)
+		row += base.Render(" ") + base.Foreground(t.On(base, t.Comment)).Render(branch)
 	}
 	return pad(row, w, base)
 }
 
+// sessionGlyph is a session's state glyph and its colour: its agents' most urgent state, still
+// and grey while its host is lost.
+func (m Model) sessionGlyph(s agent.Space) (string, lipgloss.Color) {
+	t := m.theme
+	switch v := m.remotes[s.Host]; {
+	case s.AgentCount == 0:
+		return "○", t.Comment
+	case s.Host != "" && !v.lostAt.IsZero():
+		return t.Glyph(s.Rollup, 0), t.Comment
+	}
+	return t.Glyph(s.Rollup, m.frame), t.StateColor(s.Rollup)
+}
+
+// agentGlyph is an agent's state glyph and its colour; a stale one stands still and grey.
+func (m Model) agentGlyph(a agent.Agent) (string, lipgloss.Color) {
+	if a.Stale {
+		return m.theme.Glyph(a.State, 0), m.theme.Comment
+	}
+	return m.theme.Glyph(a.State, m.frame), m.theme.StateColor(a.State)
+}
+
 func (m Model) agentRight(a agent.Agent) (string, lipgloss.Color) {
 	t := m.theme
+	if a.Stale { // the glyph still says what it did when its host was lost
+		return "stale", t.Comment
+	}
 	now := time.Now()
 	switch a.State {
 	case agent.Working:
@@ -412,16 +456,20 @@ func (m Model) agentRow(i, w, per int) []string {
 		gap = 0
 	}
 	nameStyle := base.Foreground(t.FG)
+	if a.Stale {
+		nameStyle = base.Foreground(t.On(base, t.Comment))
+	}
 	if focused { // the agent you are on
 		nameStyle = nameStyle.Bold(true)
 	}
 	if sel && m.focused {
 		nameStyle = nameStyle.Foreground(t.Pink).Bold(true)
 	}
-	row := lead + base.Foreground(t.StateColor(a.State)).Render(t.Glyph(a.State, m.frame)) + base.Render(" ") +
+	glyph, gcol := m.agentGlyph(a)
+	row := lead + base.Foreground(t.On(base, gcol)).Render(glyph) + base.Render(" ") +
 		nameStyle.Render(label) + base.Render(strings.Repeat(" ", gap))
 	if right != "" {
-		row += base.Render(" ") + base.Foreground(rcol).Render(right)
+		row += base.Render(" ") + base.Foreground(t.On(base, rcol)).Render(right)
 	}
 	if per < 2 {
 		return []string{pad(row, w, base)}
@@ -434,7 +482,7 @@ func (m Model) agentRow(i, w, per int) []string {
 		sub += " · " + a.Title
 	}
 	sub = ansi.Truncate(sub, w-3, "…")
-	line2 := base.Render("   ") + base.Foreground(t.Comment).Render(sub)
+	line2 := base.Render("   ") + base.Foreground(t.On(base, t.Comment)).Render(sub)
 	return []string{pad(row, w, base), pad(line2, w, base)}
 }
 
@@ -450,6 +498,57 @@ func genericTitle(title string) bool {
 // footerMsgRows is how many lines a footer message (an error, a warning) may take.
 const footerMsgRows = 3
 
+// footerMessage is what the footer has to say and its colour: why the last action failed, the
+// poll's error, else the first warning and how many more there are (the help lists them).
+func (m Model) footerMessage() (string, lipgloss.Color) {
+	switch {
+	case m.actionErr != "":
+		return m.actionErr, m.theme.Red
+	case m.errText != "":
+		return m.errText, m.theme.Red
+	case len(m.snap.Warnings) > 0:
+		msg := m.snap.Warnings[0]
+		if n := len(m.snap.Warnings) - 1; n > 0 {
+			msg += fmt.Sprintf(" (+%d)", n)
+		}
+		return msg, m.theme.Orange
+	}
+	return "", m.theme.Orange
+}
+
+// hiddenRows says how many rows of a panel are scrolled out above and below its rows visible
+// ones, orange where one of them waits for you: "+2 ↑ +3 ↓", "" when all are in view.
+func (m Model) hiddenRows(panel, n, rows int, waits func(i int) bool) string {
+	var parts []string
+	side := func(from, to int, arrow string) {
+		if to <= from {
+			return
+		}
+		col := m.theme.Comment
+		for i := from; i < to; i++ {
+			if waits(i) {
+				col = m.theme.Orange
+			}
+		}
+		parts = append(parts, lipgloss.NewStyle().Foreground(col).Render(fmt.Sprintf("+%d %s", to-from, arrow)))
+	}
+	top := m.offset[panel]
+	side(0, min(top, n), "↑")
+	side(top+rows, n, "↓")
+	return strings.Join(parts, " ")
+}
+
+// joinHints puts the right-hand parts of a header together, the empty ones left out.
+func joinHints(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
 // footerLines is the bottom of the panel: a message when there is one (an error, else the
 // first warning), wrapped over up to footerMsgRows lines instead of cut off, a blank line, and
 // the status line, always: the keys that work here, or why they do not. A short panel drops
@@ -457,16 +556,7 @@ const footerMsgRows = 3
 func (m Model) footerLines(w int) []string {
 	t := m.theme
 	plain, dim := lipgloss.NewStyle(), lipgloss.NewStyle().Foreground(t.Comment)
-	msg, colour := "", t.Orange
-	switch {
-	case m.errText != "":
-		msg, colour = m.errText, t.Red
-	case len(m.snap.Warnings) > 0:
-		msg = m.snap.Warnings[0]
-		if n := len(m.snap.Warnings) - 1; n > 0 {
-			msg += fmt.Sprintf(" (+%d)", n)
-		}
-	}
+	msg, colour := m.footerMessage()
 	pink := lipgloss.NewStyle().Foreground(t.Pink)
 	var status []string
 	one := func(s string, style lipgloss.Style) { // a note; wrapped like the hints when it is too long
@@ -525,6 +615,17 @@ func hintLines(left, right string, w int, style lipgloss.Style) []string {
 	return append(out, strings.Repeat(" ", w-ansi.StringWidth(r))+style.Render(r))
 }
 
+// railSeparator is the line between the sessions and the agents; a "!" at its end stands for
+// the message the wide footer shows, red for an error, orange for a warning.
+func (m Model) railSeparator() string {
+	t, w := m.theme, m.width
+	dim := lipgloss.NewStyle().Foreground(t.Comment)
+	if msg, col := m.footerMessage(); msg != "" && w > 1 {
+		return dim.Render(strings.Repeat("─", w-1)) + lipgloss.NewStyle().Foreground(col).Bold(true).Render("!")
+	}
+	return dim.Render(strings.Repeat("─", w))
+}
+
 func (m Model) viewRail() string {
 	t, w, lay := m.theme, m.width, m.layout()
 	plain := lipgloss.NewStyle()
@@ -566,7 +667,7 @@ func (m Model) viewRail() string {
 			if col == t.Red {
 				name = base.Foreground(t.Red).Bold(sel)
 			}
-			lines = append(lines, pad(marker(sel, base)+name.Render(abbr[i])+base.Render(" ")+base.Foreground(col).Render(glyph), w, base))
+			lines = append(lines, pad(marker(sel, base)+name.Render(abbr[i])+base.Render(" ")+base.Foreground(t.On(base, col)).Render(glyph), w, base))
 		}
 		lines = append(lines, dim.Render(strings.Repeat("─", w)))
 	}
@@ -588,14 +689,11 @@ func (m Model) viewRail() string {
 		if s.Current {
 			base = base.Background(t.CurrentLine)
 		}
-		col := t.Comment
-		if s.AgentCount > 0 {
-			col = t.StateColor(s.Rollup)
-		}
-		digit := base.Foreground(col).Bold(sel).Render(circled(i + 1))
-		lines = append(lines, pad(marker(sel, base)+base.Render(" ")+digit, w, base))
+		glyph, col := m.sessionGlyph(s) // in the column of the agents' glyphs
+		ink := base.Foreground(t.On(base, col)).Bold(sel)
+		lines = append(lines, pad(marker(sel, base)+base.Render(" ")+ink.Render(circled(i+1)+" "+glyph), w, base))
 	}
-	lines = append(lines, dim.Render(strings.Repeat("─", w)))
+	lines = append(lines, m.railSeparator())
 	for r := 0; r < lay.agentsRows; r++ {
 		i := m.offset[panelAgents] + r
 		if i >= len(m.snap.Agents) {
@@ -618,14 +716,18 @@ func (m Model) viewRail() string {
 		if a.Unseen > 0 {
 			mark = base.Foreground(t.Orange).Render("•")
 		}
+		glyph, gcol := m.agentGlyph(a)
+		if a.Stale {
+			mark = base.Foreground(t.On(base, t.Comment)).Render("?")
+		}
 		// like herdr's collapsed rail: cursor (or ▶ on the agent you are on), the agent index in
 		// its state colour, the status glyph
 		lead := marker(sel, base) // the rail shows its cursor whenever a row is selected
 		if cur && !sel {
 			lead = base.Foreground(t.Purple).Bold(true).Render("▶")
 		}
-		col := base.Foreground(t.StateColor(a.State)).Bold(sel)
-		lines = append(lines, pad(lead+col.Render(fmt.Sprintf("%2d ", i+1))+col.Render(t.Glyph(a.State, m.frame))+mark, w, base))
+		col := base.Foreground(t.On(base, gcol)).Bold(sel)
+		lines = append(lines, pad(lead+col.Render(fmt.Sprintf("%2d ", i+1))+col.Render(glyph)+mark, w, base))
 	}
 	for len(lines) < m.height {
 		lines = append(lines, strings.Repeat(" ", w))

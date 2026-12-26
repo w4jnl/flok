@@ -99,8 +99,8 @@ func (p *Poller) persistCorrection(c merge.Correction) {
 		if rec.State != c.From || !rec.StateSince.Equal(c.Since) {
 			return state.Effects{} // a hook event arrived meanwhile: it wins
 		}
-		rec.State, rec.StateSince, rec.Reason = agent.Idle, now, ""
-		rec.CurrentTool, rec.ToolDetail, rec.TurnStarted = "", "", time.Time{}
+		rec.Rest()
+		rec.StateSince = now
 		rec.LastEvent, rec.LastEventAt = "corrected:"+c.Reason, now
 		return state.Effects{}
 	})

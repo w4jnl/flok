@@ -60,6 +60,11 @@ func TestOversizedLine(t *testing.T) {
 	if _, err := r.Next(); err != ErrLineTooLong {
 		t.Fatalf("got %v", err)
 	}
+	r = NewReader(strings.NewReader(`{"type":"` + strings.Repeat("x", MaxLine+1) + `"}` + "\n"))
+	r.Max = MaxAnswerLine // what a serve reads its answers with
+	if f, err := r.Next(); err != nil || len(f.Type) != MaxLine+1 {
+		t.Fatalf("a larger limit: %v", err)
+	}
 }
 
 func TestMergeConversion(t *testing.T) {

@@ -36,6 +36,7 @@ type Event struct {
 	Detail         string    `json:"detail,omitempty"`
 	Reason         string    `json:"reason,omitempty"` // permission | question | elicitation | error
 	Form           *Form     `json:"form,omitempty"`   // question: the form the agent put up, when the hook saw it
+	Ask            string    `json:"ask,omitempty"`    // permission: what the tool wants to do, whole (ToolAsk)
 	ToolUseID      string    `json:"tool_use_id,omitempty"`
 	Message        string    `json:"message,omitempty"`    // Stop: the agent's last message (for the session report)
 	Model          string    `json:"model,omitempty"`      // when the payload names it
@@ -107,6 +108,22 @@ func ToolSummary(tool string, input map[string]any) (string, string) {
 		detail = str(input, "skill")
 	}
 	return name, detail
+}
+
+// maxAsk bounds what a permission shows of its tool's input.
+const maxAsk = 2000
+
+// ToolAsk is what a tool wants to do, for the one who has to allow it: the command as it is, the
+// file with its path, the address. ToolSummary's detail is a hint for a row and may be cut in the
+// middle of a command; nobody should approve that. "" when the tool is not known here.
+func ToolAsk(tool string, input map[string]any) string {
+	key := map[string]string{"Bash": "command", "Edit": "file_path", "Write": "file_path", "Read": "file_path", "MultiEdit": "file_path",
+		"NotebookEdit": "notebook_path", "WebFetch": "url", "WebSearch": "query", "Grep": "pattern", "Glob": "pattern", "Skill": "skill"}[tool]
+	s := strings.TrimSpace(str(input, key))
+	if r := []rune(s); len(r) > maxAsk {
+		return string(r[:maxAsk-1]) + "…"
+	}
+	return s
 }
 
 var toolInMessage = regexp.MustCompile(`(?:run|use|to use|execute):?\s+([A-Za-z][A-Za-z0-9_:-]*)`)

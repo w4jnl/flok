@@ -1,10 +1,6 @@
 package relay
 
 import (
-	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -66,15 +62,9 @@ type tenantStore struct {
 
 func loadTenants(dir string) (*tenantStore, error) {
 	ts := &tenantStore{byID: map[string]tenantRec{}}
-	if dir == "" {
-		return ts, nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-	ts.path = filepath.Join(dir, "tenants.json")
 	var list []tenantRec
-	if err := loadList(ts.path, &list); err != nil {
+	var err error
+	if ts.path, err = loadList(dir, "tenants.json", &list); err != nil {
 		return nil, err
 	}
 	for _, t := range list {
@@ -212,16 +202,21 @@ func (ts *tenantStore) add(t tenantRec) error {
 	return nil
 }
 
-func (ts *tenantStore) remove(id string) (tenantRec, bool) {
+// remove takes a tenant out; one the file still holds is not removed (it would be back after a
+// restart), so a failed save leaves it and says so.
+func (ts *tenantStore) remove(id string) error {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	t, ok := ts.byID[id]
 	if !ok {
-		return tenantRec{}, false
+		return nil
 	}
 	delete(ts.byID, id)
-	_ = ts.saveLocked()
-	return t, true
+	if err := ts.saveLocked(); err != nil {
+		ts.byID[id] = t
+		return err
+	}
+	return nil
 }
 
 func (ts *tenantStore) saveLocked() error {
@@ -248,15 +243,9 @@ type instanceStore struct {
 
 func loadInstances(dir string) (*instanceStore, error) {
 	is := &instanceStore{byID: map[string]instanceRec{}, byHash: map[string]string{}, seen: map[string]time.Time{}}
-	if dir == "" {
-		return is, nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-	is.path = filepath.Join(dir, "instances.json")
 	var list []instanceRec
-	if err := loadList(is.path, &list); err != nil {
+	var err error
+	if is.path, err = loadList(dir, "instances.json", &list); err != nil {
 		return nil, err
 	}
 	for _, r := range list {
@@ -323,19 +312,67 @@ func (is *instanceStore) count() int {
 	return len(is.byID)
 }
 
-func (is *instanceStore) add(r instanceRec) error {
+// put keeps a flok that joined and drops every other record of its tenant and name, in one
+// save: the same machine set up again, whose old keys end with the new one's start. A failed
+// save changes nothing: a flok the file does not hold has not joined.
+func (is *instanceStore) put(r instanceRec) error {
 	is.mu.Lock()
 	defer is.mu.Unlock()
-	is.byID[r.ID] = r
-	is.byHash[r.KeySHA256] = r.ID
-	is.seen[r.ID] = r.LastSeen
-	if err := is.saveLocked(); err != nil { // a flok the file does not hold has not joined
-		delete(is.byID, r.ID)
-		delete(is.byHash, r.KeySHA256)
-		delete(is.seen, r.ID)
+	old := is.takeNamedLocked(r.Tenant, r.Name)
+	is.setLocked(r)
+	if err := is.saveLocked(); err != nil {
+		is.dropLocked(r)
+		for _, o := range old {
+			is.setLocked(o)
+		}
 		return err
 	}
 	return nil
+}
+
+// removeNamed drops every record of a tenant's flok: there is one, but an older relay could
+// keep an old key beside its replacement. A failed save leaves them all and says so, since they
+// would be back after a restart.
+func (is *instanceStore) removeNamed(tenant, name string) error {
+	is.mu.Lock()
+	defer is.mu.Unlock()
+	old := is.takeNamedLocked(tenant, name)
+	if len(old) == 0 {
+		return nil
+	}
+	if err := is.saveLocked(); err != nil {
+		for _, o := range old {
+			is.setLocked(o)
+		}
+		return err
+	}
+	return nil
+}
+
+func (is *instanceStore) takeNamedLocked(tenant, name string) []instanceRec {
+	var out []instanceRec
+	for _, r := range is.byID {
+		if r.Tenant == tenant && r.Name == name {
+			out = append(out, r)
+		}
+	}
+	for _, r := range out {
+		is.dropLocked(r)
+	}
+	return out
+}
+
+func (is *instanceStore) setLocked(r instanceRec) {
+	is.byID[r.ID], is.byHash[r.KeySHA256] = r, r.ID
+	if _, ok := is.seen[r.ID]; !ok {
+		is.seen[r.ID] = r.LastSeen
+	}
+}
+
+func (is *instanceStore) dropLocked(r instanceRec) {
+	delete(is.byID, r.ID)
+	delete(is.byHash, r.KeySHA256)
+	delete(is.seen, r.ID)
 }
 
 // byKey is the flok a bearer key belongs to.
@@ -360,7 +397,7 @@ func (is *instanceStore) get(id string) (instanceRec, bool) {
 	return r, ok
 }
 
-// find is a tenant's flok with this id, else the one with this name (case does not matter).
+// find is a tenant's flok with this id, else the one with this name (as typed, else in any case).
 func (is *instanceStore) find(tenant, nameOrID string) (instanceRec, bool) {
 	nameOrID = strings.TrimSpace(nameOrID)
 	if nameOrID == "" {
@@ -371,26 +408,17 @@ func (is *instanceStore) find(tenant, nameOrID string) (instanceRec, bool) {
 	if r, ok := is.byID[nameOrID]; ok && r.Tenant == tenant {
 		return r, true
 	}
+	var found instanceRec
+	ok := false
 	for _, r := range is.byID {
-		if r.Tenant == tenant && strings.EqualFold(r.Name, nameOrID) {
-			return r, true
+		if r.Tenant != tenant || !strings.EqualFold(r.Name, nameOrID) {
+			continue
+		}
+		if found, ok = r, true; r.Name == nameOrID {
+			break
 		}
 	}
-	return instanceRec{}, false
-}
-
-func (is *instanceStore) remove(id string) (instanceRec, bool) {
-	is.mu.Lock()
-	defer is.mu.Unlock()
-	r, ok := is.byID[id]
-	if !ok {
-		return instanceRec{}, false
-	}
-	delete(is.byID, id)
-	delete(is.byHash, r.KeySHA256)
-	delete(is.seen, id)
-	_ = is.saveLocked()
-	return r, true
+	return found, ok
 }
 
 // linked notes a flok's hello: its name, machine and version as they are now, and that it was
@@ -420,37 +448,6 @@ func (is *instanceStore) saveLocked() error {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Joined.Before(list[j].Joined) })
 	return saveList(is.path, list)
-}
-
-// loadList reads a JSON list file into v; a missing file is an empty list.
-func loadList(path string, v any) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(data, v); err != nil {
-		return errors.New(path + ": " + err.Error())
-	}
-	return nil
-}
-
-// saveList writes a JSON list file (temp + rename, 0600); no path means in memory only.
-func saveList(path string, v any) error {
-	if path == "" {
-		return nil
-	}
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 func newTenantID() string { return newPhoneID() }

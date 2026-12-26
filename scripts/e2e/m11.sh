@@ -158,13 +158,14 @@ hook claude '{"hook_event_name":"SessionStart","source":"startup","session_id":"
 hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"ph1"}'
 hook claude '{"hook_event_name":"PermissionRequest","session_id":"ph1","tool_name":"Bash","tool_input":{"command":"npm test"},"tool_use_id":"t1"}'
 expect_soon "the permission request reaches the app as an event" '"type":"event","instance":"e2e","event":."pane":"'"$AGENT"'".*"kind":"blocked"' cat "$T/tail.out"
-expect_soon "… and the phone as a time-sensitive push with the permission category and flok's sound" '^/3/device/e2edevicetoken0001[|]e2e:'"$AGENT"'[|]'"$PROJ"'[|]● needs you: perm:Bash[|]FLOK_PERMISSION[|]1[|]e2e · [^|]+[|]flok-request.caf[|]time-sensitive[|]alert$' cat "$APNS_LOG"
+expect_soon "… and the phone as a time-sensitive push with the permission category and flok's sound" '^/3/device/e2edevicetoken0001[|]e2e:'"$AGENT"'[|]'"$PROJ"'[|]● wants to run Bash[|]FLOK_PERMISSION[|]1[|]e2e · [^|]+[|]flok-request.caf[|]time-sensitive[|]alert$' cat "$APNS_LOG"
 expect_soon "the subscription streams the agent's screen" '"type":"screen","instance":"e2e","screen":."pane":"'"$AGENT"'"' cat "$T/tail.out"
 expect "one look at the screen (the notification's expanded view)" '"pane":"'"$AGENT"'","text":"' "$(GET "/api/screen?instance=e2e&pane=$(printf %s "$AGENT" | sed 's/%/%25/')")"
 expect_soon "… and the agent's feed, read from its transcript: a reset with the prompt and the tool as one line" '"type":"feed","instance":"e2e","feed":."pane":"'"$AGENT"'","reset":true,"items":\[."id":"u1","kind":"prompt",[^]]*"text":"run the tests please"\},\{"id":"a1","kind":"tool",[^]]*"text":"Ran Run the tests","tool":"Bash"' cat "$T/tail.out"
 transcript_line assistant a2 2 '{"type":"text","text":"All green."}' >> "$T/ph1.jsonl"
 expect_soon "what the transcript adds follows on its own, without a reset" '"type":"feed","instance":"e2e","feed":."pane":"'"$AGENT"'","items":\[."id":"a2","kind":"text",[^]]*"text":"All green."' cat "$T/tail.out"
-expect "the feed carries no tool input" '^0$' "$(grep -c '"npm test"' "$T/tail.out" || true)"
+expect "the feed carries no tool input" '^0$' "$(grep '"type":"feed"' "$T/tail.out" | grep -c '"npm test"' || true)"
+expect_soon "the permission carries the command it is about" '"reason":"permission:Bash","ask":"npm test"' cat "$T/tail.out"
 
 # --- the phone answers -------------------------------------------------------------------------
 expect "an answer is typed into the agent pane" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","text":"y","keys":["enter"]}')"
@@ -174,12 +175,16 @@ expect "the log holds no typed text" '^0$' "$(grep -c '"y"' "$T/state/events.log
 # a long reply with newlines is pasted through a tmux buffer; a file is saved under the state
 # dir and typed as its path (what an image for Claude Code looks like); the relay tells the app
 # what the instance takes, and refuses what it does not
-expect "the relay lists what the instance takes" '"features":\["answer","screen","long-text","files","phone","enroll","form","feed"\]' "$(GET /api/instances)"
-expect "a long reply with newlines is taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","text":"first long line\nsecond long line","keys":["Enter"]}')"
+expect "the relay lists what the instance takes" '"features":\["answer","screen","long-text","files","phone","enroll","form","feed","expect"\]' "$(GET /api/instances)"
+expect "a text with Enter is not typed into a permission prompt" 'waits for a permission' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","text":"no, use staging","keys":["Enter"]}')"
+expect "an approval of an earlier prompt is refused" 'that prompt is gone' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","keys":["Enter"],"expect":{"state":"blocked","reason":"permission:Bash","since":"2026-01-01T00:00:00Z"}}')"
+expect "neither reached the pane" '^0$' "$(IN capture-pane -p -t "$AGENT" | grep -c staging || true)"
+# force: the user was asked, the prompt stands in for any agent here
+expect "a long reply with newlines is taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","force":true,"text":"first long line\nsecond long line","keys":["Enter"]}')"
 expect_soon "the pane shows both lines" '^first long line *$' IN capture-pane -p -J -t "$AGENT"
 expect "… the second as well" '^second long line *$' "$(IN capture-pane -p -J -t "$AGENT")"
 PNG=$(printf '\211PNG\r\n\032\n' | base64 | tr -d '\n')
-expect "two screenshots are taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","text":"look","keys":["Enter"],"files":[{"name":"Screen Shot.png","data":"'"$PNG"'"},{"name":"second.png","data":"'"$PNG"'"}]}')"
+expect "two screenshots are taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","force":true,"text":"look","keys":["Enter"],"files":[{"name":"Screen Shot.png","data":"'"$PNG"'"},{"name":"second.png","data":"'"$PNG"'"}]}')"
 expect_soon "… saved under the state dir with safe names" '[0-9]{8}-[0-9]{6}-Screen_Shot\.png' ls "$T/state/attach"
 expect "… the second as well" '[0-9]{8}-[0-9]{6}-second\.png' "$(ls "$T/state/attach")"
 ATT=$(ls "$T/state/attach"/*-Screen_Shot.png | head -1); ATT2=$(ls "$T/state/attach"/*-second.png | head -1)
@@ -226,7 +231,7 @@ transcript_line assistant rb1a 5 '{"type":"text","text":"On beta."}' > "$T/rb1.j
 rhook beta claude '{"hook_event_name":"SessionStart","source":"startup","session_id":"rb1","cwd":"'"$R"'","transcript_path":"'"$T"'/rb1.jsonl"}'
 rhook beta claude '{"hook_event_name":"UserPromptSubmit","session_id":"rb1"}'
 rhook beta claude '{"hook_event_name":"PermissionRequest","session_id":"rb1","tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"rt1"}'
-expect_soon "a push for the remote agent names the host" '[|]'"$PROJ"'[|]● needs you: perm:Bash[|]FLOK_PERMISSION[|][0-9]*[|]e2e / beta( · [^|]*)?[|]' cat "$APNS_LOG"
+expect_soon "a push for the remote agent names the host" '[|]'"$PROJ"'[|]● wants to run Bash[|]FLOK_PERMISSION[|][0-9]*[|]e2e / beta( · [^|]*)?[|]' cat "$APNS_LOG"
 kill "$TAIL_PID" 2>/dev/null || true
 "$RELAY" tail -url "http://127.0.0.1:$RELAY_PORT" -token "$DEV_TOK" -subscribe "e2e:beta:$BPANE" > "$T/tail.out" 2>&1 &
 TAIL_PID=$!
@@ -259,7 +264,7 @@ OLD_PID=$(json "$SNAP" "s['sidebar_pid']")
 "$BIN" reload
 wait_json "$SNAP" "s['sidebar_pid'] != $OLD_PID and s.get('link')" 15 || true
 expect "a reloaded sidebar starts with the link off" '^off$' "$(json "$SNAP" "s['link']['state']")"
-sleep 1   # a negative check: nothing dials the relay meanwhile
+sleep 1   # dwell: a negative check: nothing dials the relay meanwhile
 expect "... and never dials the relay" "^$ONLINE\$" "$(grep -c 'instance e2e online' "$RELAY_LOG" || true)"
 OUT send-keys -t "$RIGHT" C-b; sleep 0.3; OUT send-keys -t "$RIGHT" U   # the key the sidebar bound in the inner
 expect_soon -t 10 "prefix U switches it on again" '^connected$' json "$SNAP" "s['link']['state']"

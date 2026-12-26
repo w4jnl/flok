@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -104,10 +105,10 @@ func TestServersPanelAndFederatedAgents(t *testing.T) {
 	if !strings.HasPrefix(lines[6], "sessions · beta") || !strings.HasPrefix(lines[7], "▶● web") || m.snap.Focus.Host != "beta" || m.snap.Focus.PaneID != "%2" {
 		t.Fatalf("front=beta: %q %q focus=%+v", lines[6], lines[7], m.snap.Focus)
 	}
-	// a lost host takes its agents along and shows why
+	// a lost host keeps its agents, marked stale, and shows why
 	m.onRemote(remote.Msg{Host: "beta", State: remote.Unreachable, Detail: "Connection refused", RetryAt: time.Now().Add(8 * time.Second)})
 	lines = render(m, 28, 40)
-	if len(m.snap.Agents) != 1 || !strings.HasPrefix(lines[3], "▶✗ beta") || !strings.Contains(lines[3], "retry in") || !m.retryCountdown() {
+	if len(m.snap.Agents) != 3 || m.snap.Agents[0].Stale || !m.snap.Agents[1].Stale || m.snap.Unseen != 1 || !strings.HasPrefix(lines[3], "▶✗ beta") || !strings.Contains(lines[3], "retry in") || !m.retryCountdown() {
 		t.Fatalf("unreachable: agents=%d row=%q", len(m.snap.Agents), lines[3])
 	}
 	if !reflect.DeepEqual(m.snap.Warnings, []string{"beta: Connection refused"}) || !strings.HasPrefix(lines[len(lines)-3], "beta: Connection refused") ||
@@ -115,6 +116,9 @@ func TestServersPanelAndFederatedAgents(t *testing.T) {
 		t.Fatalf("the footer names the reason, a blank line, the status line: warnings=%v footer=%q", m.snap.Warnings, lines[len(lines)-3:])
 	}
 	m.onRemote(remote.Msg{Host: "beta", State: remote.NoServer, Detail: "no server running on /tmp/tmux-0/default"})
+	if len(m.snap.Agents) != 1 {
+		t.Fatalf("a host without a tmux server has no agents: %d", len(m.snap.Agents))
+	}
 	if lines = render(m, 28, 40); strings.TrimRight(lines[3], " ") != "▶○ beta full  no tmux server" { // beta is in front
 		t.Fatalf("no server row: %q", lines[3])
 	}
@@ -285,7 +289,7 @@ func TestPanelCycleAndKeys(t *testing.T) {
 	if press('i') != nil || m.help == nil {
 		t.Fatal("i opens the info overlay")
 	}
-	if view := strings.Join(render(m, 60, 30), "\n"); !strings.Contains(view, "none: flok 0.4.6 there pred") { // the overlay is as wide as the sidebar
+	if view := strings.Join(render(m, 60, 30), "\n"); !strings.Contains(view, "none: flok 0.4.6 there") || !strings.Contains(view, "predates the key relay,") { // wrapped, not cut
 		t.Fatalf("info overlay, old flok:\n%s", view)
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
@@ -424,7 +428,7 @@ func TestRecoverRestartsAKilledLocalLoop(t *testing.T) {
 	if !ok || msg.err != nil || msg.pane != "%9" {
 		t.Fatalf("recover: %+v", msg)
 	}
-	if c := o.ran("split-window"); c == nil || c[len(c)-1] != "env FLOK_OUTER=1 '/x/flok' _attach-loop" {
+	if c := o.ran("split-window"); c == nil || c[len(c)-1] != "env FLOK_OUTER=1 /x/flok _attach-loop" {
 		t.Fatalf("new loop: %q", c)
 	}
 	if c := o.ran("respawn-pane"); c == nil || c[len(c)-1] != launcher.SidebarCommand("/x/flok", "%9") {
@@ -434,7 +438,7 @@ func TestRecoverRestartsAKilledLocalLoop(t *testing.T) {
 		t.Fatalf("runtime: %+v", rt)
 	}
 
-	o = &outerStub{panes: sidebarOnly + `%0 @2 "env FLOK_OUTER=1 '/x/flok' _attach-loop"` + "\n"}
+	o = &outerStub{panes: sidebarOnly + `%0 @2 "env FLOK_OUTER=1 /x/flok _attach-loop"` + "\n"}
 	m.d.Outer = o
 	if msg, _ := m.recoverCmd("")().(frontMsg); msg.pane != "%0" {
 		t.Fatalf("rejoin: %+v", msg)
@@ -476,11 +480,11 @@ func TestCursorBarWhenFocused(t *testing.T) {
 func TestRequestsMatchHostsInAnyCase(t *testing.T) {
 	m := multiHostModel(t)
 	m.front = "beta" // no outer here: only the front host's goto builds a command
-	if cmd := m.runRequest(state.Request{Cmd: "goto", Host: "BETA", Pane: "%1"}); cmd == nil || m.errText != "" {
-		t.Fatalf("goto BETA:%%1 must reach beta's agent: cmd=%v err=%q", cmd != nil, m.errText)
+	if cmd := m.runRequest(state.Request{Cmd: "goto", Host: "BETA", Pane: "%1"}); cmd == nil || m.actionErr != "" {
+		t.Fatalf("goto BETA:%%1 must reach beta's agent: cmd=%v err=%q", cmd != nil, m.actionErr)
 	}
-	if cmd := m.runRequest(state.Request{Cmd: "goto", Host: "nope", Pane: "%1"}); cmd != nil || m.errText == "" {
-		t.Fatalf("an unknown host still fails: cmd=%v err=%q", cmd != nil, m.errText)
+	if cmd := m.runRequest(state.Request{Cmd: "goto", Host: "nope", Pane: "%1"}); cmd != nil || m.actionErr == "" {
+		t.Fatalf("an unknown host still fails: cmd=%v err=%q", cmd != nil, m.actionErr)
 	}
 }
 
@@ -527,12 +531,12 @@ func TestInstallKeyAndNoFlokNotice(t *testing.T) {
 		t.Fatalf("old-flok notice:\n%s", joined)
 	}
 	// the reconnect request: an unknown host lands in the footer, a known one needs the manager
-	if cmd := m.runRequest(state.Request{Cmd: "reconnect", Host: "nope"}); cmd != nil || m.errText != "no host nope" {
-		t.Fatalf("reconnect unknown: %v %q", cmd, m.errText)
+	if cmd := m.runRequest(state.Request{Cmd: "reconnect", Host: "nope"}); cmd != nil || m.actionErr != "no host nope" {
+		t.Fatalf("reconnect unknown: %v %q", cmd, m.actionErr)
 	}
-	m.errText = ""
-	if cmd := m.runRequest(state.Request{Cmd: "reconnect", Host: "BETA"}); cmd != nil || m.errText != "" {
-		t.Fatalf("reconnect without a manager: %v %q", cmd, m.errText)
+	m.actionErr = ""
+	if cmd := m.runRequest(state.Request{Cmd: "reconnect", Host: "BETA"}); cmd != nil || m.actionErr != "" {
+		t.Fatalf("reconnect without a manager: %v %q", cmd, m.actionErr)
 	}
 	found, foundP := false, false
 	for _, b := range SidebarKeySections(true)[1].Bindings {
@@ -675,5 +679,100 @@ func TestRenameAgentRow(t *testing.T) {
 		if a.PaneID == "%1" && a.Host == "" && a.Name != "proj" {
 			t.Fatalf("the directory name is back: %+v", a)
 		}
+	}
+}
+
+// A lost host's rows stay for lostKeep: still, grey and marked, on the rail and in snapshot.json
+// too; they start no spinner, nothing can be sent to them, and they are current again only with
+// the new connection's own snapshot.
+func TestLostHostKeepsItsRows(t *testing.T) {
+	m := multiHostModel(t)
+	if !m.anyWorking() {
+		t.Fatal("beta's second agent works")
+	}
+	row := func(w int, name string) string {
+		for _, l := range render(m, w, 40) {
+			if strings.Contains(l, name) {
+				return strings.TrimRight(l, " ")
+			}
+		}
+		return ""
+	}
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Unreachable, Detail: "gone"})
+	lost := m.remotes["beta"].lostAt
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Connecting})
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Busy})
+	if v := m.remotes["beta"]; !v.hasSnap || !v.lostAt.Equal(lost) || lost.IsZero() {
+		t.Fatalf("the first loss counts: %+v", v)
+	}
+	if m.anyWorking() {
+		t.Fatal("a stale working agent starts no animation")
+	}
+	if r := row(28, " api"); !strings.HasPrefix(r, " ● api") || !strings.HasSuffix(r, "stale") {
+		t.Fatalf("row %q", r)
+	}
+	if r := row(6, " 2 ●"); r != "  2 ●?" {
+		t.Fatalf("rail row %q", r)
+	}
+	s := m.publishedSnapshot()
+	if len(s.Agents) != 3 || s.Agents[0].Stale || !s.Agents[1].Stale || s.Hosts[0].Pending != 1 {
+		t.Fatalf("published %+v", s.Agents)
+	}
+	if b, _ := json.Marshal(s.Agents[0]); strings.Contains(string(b), "stale") {
+		t.Fatalf("the field is absent on a current agent: %s", b)
+	}
+	if msg, ok := m.gotoCmd("beta", "$1", "@1", "%1", false)().(switchedMsg); !ok || msg.err == nil || msg.err.Error() != "beta is not connected" {
+		t.Fatalf("goto a stale agent: %+v", msg)
+	}
+	// the hello alone does not make them current, the snapshot does
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Connected, Hello: &proto.Hello{Proto: 1, Features: proto.ServeFeatures}})
+	if !m.snap.Agents[1].Stale {
+		t.Fatal("still the old view")
+	}
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Connected, Snap: &proto.Snapshot{Agents: []agent.Agent{{PaneID: "%1", State: agent.Idle}}}})
+	if len(m.snap.Agents) != 2 || m.snap.Agents[1].Stale {
+		t.Fatalf("the new view: %+v", m.snap.Agents)
+	}
+	// it expires
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Unreachable})
+	if m.expireLost() {
+		t.Fatal("too early")
+	}
+	v := m.remotes["beta"]
+	v.lostAt = v.lostAt.Add(-lostKeep)
+	m.remotes["beta"] = v
+	next, _ := m.Update(tickMsg{})
+	if m = next.(Model); len(m.snap.Agents) != 1 || m.remotes["beta"].hasSnap {
+		t.Fatalf("after %v: %+v", lostKeep, m.snap.Agents)
+	}
+	// a late word of a host that was disabled or removed brings nothing back
+	m.onRemote(remote.Msg{Host: "gamma", State: remote.Connected, Snap: &proto.Snapshot{}})
+	m.onRemote(remote.Msg{Host: "gone", State: remote.Connected})
+	if len(m.remotes) != 1 {
+		t.Fatalf("views %v", m.remotes)
+	}
+}
+
+type failingTmux struct{ err error }
+
+func (failingTmux) Label() string                   { return "failing" }
+func (f failingTmux) Run(...string) (string, error) { return "", f.err }
+
+// A pane is marked seen when the jump to it worked, and only then.
+func TestJumpMarksSeenWhenItWorked(t *testing.T) {
+	m, fake := newTestModel(t)
+	st := m.d.Store
+	m.d.Inner, m.local.Focus.ClientTTY = fake, "/dev/ttys1"
+	next, _ := m.Update(m.gotoCmd("", "$1", "@1", "%1", true)())
+	m = next.(Model)
+	if _, ok := st.LoadSeen()["%1"]; !ok {
+		t.Fatalf("a jump that worked: %v", st.LoadSeen())
+	}
+	m.local.Focus.ClientTTY = "/dev/ttys1"
+	m.d.Inner = failingTmux{errors.New("can't find pane: %2")}
+	next, _ = m.Update(m.gotoCmd("", "$1", "@1", "%2", true)())
+	m = next.(Model)
+	if _, ok := st.LoadSeen()["%2"]; ok || m.actionErr != "can't find pane: %2" {
+		t.Fatalf("a jump that failed: %v %q", st.LoadSeen(), m.actionErr)
 	}
 }

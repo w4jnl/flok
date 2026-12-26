@@ -39,6 +39,7 @@ type Agent struct {
 	StateSince     time.Time      `json:"state_since"`
 	Reason         string         `json:"reason,omitempty"`
 	Form           *Form          `json:"form,omitempty"` // the question form it waits on (Reason "question"), gone with the block
+	Ask            string         `json:"ask,omitempty"`  // what the tool it asks permission for wants to do (Reason "permission:…"), gone with the block
 	LastEvent      string         `json:"last_event,omitempty"`
 	LastEventAt    time.Time      `json:"last_event_at,omitempty"`
 	CurrentTool    string         `json:"current_tool,omitempty"`
@@ -52,6 +53,16 @@ type Agent struct {
 	Branch         string         `json:"branch,omitempty"`
 	Source         string         `json:"source,omitempty"` // hook | registry | title | screen
 	HasHooks       bool           `json:"has_hooks"`
+	Stale          bool           `json:"stale,omitempty"` // last seen before its host's connection was lost; set by the sidebar's federated view only
+}
+
+// Rest puts the agent back to idle: the turn, the tool and whatever it waited on are gone.
+// Everything that ends a state no hook ended goes through here, so none forgets a field (a
+// question form left behind would still be offered on the phone). StateSince is the caller's:
+// the merge keeps the state's own, the record gets the moment of the correction.
+func (a *Agent) Rest() {
+	a.State, a.Reason, a.Form, a.Ask = Idle, "", nil, ""
+	a.CurrentTool, a.ToolDetail, a.TurnStarted = "", "", time.Time{}
 }
 
 // Space is one tmux session; the sidebar header calls the panel "sessions".

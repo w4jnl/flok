@@ -46,4 +46,15 @@ func TestMenuItems(t *testing.T) {
 	if e := agentMenuItems(snapshot.Snapshot{}, now, "/x/flok"); len(e) != 4 || e[0].Name != "  no agents" {
 		t.Fatalf("empty: %+v", e)
 	}
+	// the sidebar's order, whatever waits: 1 stays 1
+	s.Agents[0].State, s.Agents[0].Unseen, s.Agents[1].State = agent.Idle, 0, agent.Blocked
+	if ag = agentMenuItems(s, now, "/x/flok"); !strings.Contains(ag[0].Name, "proj") || ag[0].Key != "1" || !strings.HasPrefix(ag[1].Name, "● api") {
+		t.Fatalf("order: %+v", ag)
+	}
+	for len(s.Agents) < maxMenuAgents+4 {
+		s.Agents = append(s.Agents, snapshot.Agent{PaneID: "%9", Name: "x"})
+	}
+	if ag = agentMenuItems(s, now, "/x/flok"); ag[maxMenuAgents].Name != "-  +4 more" || ag[maxMenuAgents+1].Name != "" {
+		t.Fatalf("rows left out are not named: %+v", ag[maxMenuAgents:])
+	}
 }

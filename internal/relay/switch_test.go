@@ -38,7 +38,7 @@ func TestLinkSwitchedOff(t *testing.T) {
 	for _, encrypted := range []bool{false, true} {
 		push := &fakePush{}
 		s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, LinkKey: key, Push: push,
-			SyncDelay: 20 * time.Millisecond, AnswerWait: time.Second, Logf: t.Logf})
+			SyncDelay: 20 * time.Millisecond, AnswerWait: time.Second, Logf: testLog(t)})
 		if err != nil {
 			t.Fatal(err)
 		}

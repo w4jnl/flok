@@ -6,10 +6,10 @@
 package wire
 
 import (
-	"github.com/w4jnl/flok/internal/feed"
 	"time"
 
 	"github.com/w4jnl/flok/internal/answer"
+	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/snapshot"
 )
 
@@ -61,6 +61,9 @@ type Frame struct {
 	Phone    *Phone             `json:"phone,omitempty"`  // phone: a pairing request and its reply
 	Enroll   *Enroll            `json:"enroll,omitempty"` // enroll: a request about a joining flok and its reply
 	Tenant   *Tenant            `json:"tenant,omitempty"` // tenant: an admin's request and its reply
+	// Unconfirmed, on an ack to the app besides its Error: the answer went out and may have been
+	// typed, the instance never said. Without it the Error is a refusal.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
 	// Instances is the relay's view of every instance (TypeInstances), Inst one of them
 	// (TypeInstance); TenantInfo names the tenant they belong to (TypeInstances).
 	Instances  []Instance  `json:"instances,omitempty"`
@@ -178,6 +181,7 @@ type Event struct {
 	Kind     string    `json:"kind"`           // blocked | done | error
 	Reason   string    `json:"reason,omitempty"`
 	Question string    `json:"question,omitempty"` // blocked by a question: its first question in a line, for the push's body
+	Since    time.Time `json:"since,omitzero"`     // since when the agent is in this state: an answer to the push echoes it (answer.Expect)
 	At       time.Time `json:"at"`
 }
 
@@ -214,11 +218,12 @@ const (
 	FeaturePhone    = "phone"     // sends phone frames (flok phone pair | list | forget) and takes the replies
 	FeatureEnroll   = "enroll"    // sends enroll and tenant frames (flok link approve | list | forget, flok tenant) and takes the replies
 	FeatureForm     = "form"      // an answer may fill a question form (answer.Answer.Form): the instance types the choices into the agent's form
+	FeatureExpect   = "expect"    // checks an answer's expect and refuses it when the agent moved on
 	FeatureFeed     = "feed"      // streams a subscribed pane's feed (feed frames) besides its screen
 )
 
 // InstanceFeatures is what this flok's link advertises.
-var InstanceFeatures = []string{FeatureAnswer, FeatureScreen, FeatureLongText, FeatureFiles, FeaturePhone, FeatureEnroll, FeatureForm, FeatureFeed}
+var InstanceFeatures = []string{FeatureAnswer, FeatureScreen, FeatureLongText, FeatureFiles, FeaturePhone, FeatureEnroll, FeatureForm, FeatureFeed, FeatureExpect}
 
 // MaxFrame bounds one frame from an instance (a snapshot of a busy site is a few hundred KB).
 const MaxFrame = 8 << 20

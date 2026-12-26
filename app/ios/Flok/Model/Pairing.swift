@@ -72,6 +72,32 @@ enum PairCode {
     static func isComplete(_ s: String) -> Bool { normalize(s).count == length }
 }
 
+/// What a pairing link from outside the app asks before it is redeemed: any page can hold one,
+/// and it would replace the only key this phone has. A code scanned or typed here asks nothing.
+struct PairQuestion: Equatable, Sendable {
+    var title: String
+    var detail: String
+    var button: String
+
+    static func of(link relay: String, current: String?) -> PairQuestion {
+        let new = host(relay)
+        guard let current, !current.isEmpty else {
+            return PairQuestion(title: "Pair with \(new)?", detail: "This phone will show the agents of that relay. Only go on if you just asked for the code.", button: "Pair")
+        }
+        let old = host(current)
+        if RelayURL.base(relay) == RelayURL.base(current) {
+            return PairQuestion(title: "Pair again with \(new)?", detail: "This phone gets a new key from the same relay.", button: "Pair again")
+        }
+        return PairQuestion(title: "Replace relay \(old) with \(new)?", detail: "This phone no longer shows the agents on \(old), and needs a new code to go back.", button: "Replace")
+    }
+
+    /// The address without its scheme, with its port when it has one.
+    private static func host(_ relay: String) -> String {
+        guard let u = RelayURL.base(relay), let h = u.host() else { return relay }
+        return h + (u.port.map { ":\($0)" } ?? "")
+    }
+}
+
 extension FlokLink {
     /// A pairing link, flok://pair?code=…&relay=…: what the QR from `flok phone pair` holds. The
     /// relay comes percent-encoded; URLComponents undoes that. Nil for anything that is not a

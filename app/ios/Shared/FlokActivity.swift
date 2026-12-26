@@ -31,6 +31,7 @@ struct LiveRow: Codable, Hashable, Sendable, Identifiable {
     var since: Double // Unix seconds the state began; 0 = unknown
 
     var id: String { instance + ":" + pane }
+    var failed: Bool { state == "done" && label == "failed" }
     var started: Date? { since > 0 ? Date(timeIntervalSince1970: since) : nil }
     var place: String { host.isEmpty ? instance : instance + " / " + host }
 

@@ -227,7 +227,6 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "flok-relay:", err)
 		return 1
 	}
-	srv.Close()
 	return 0
 }
 

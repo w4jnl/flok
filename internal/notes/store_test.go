@@ -3,6 +3,7 @@ package notes
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -34,7 +35,12 @@ func TestObserveImports(t *testing.T) {
 		return nil
 	}
 	defer func() { Spawn = nil }()
-	repo, _ := os.Getwd() // a git repository: the worker's branch and head come from it
+	repo := t.TempDir() // a git repository: the worker's branch and head come from it
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
 	ev := agent.Event{Kind: agent.EvSessionStart, Name: "SessionStart", Agent: "claude", AgentSessionID: "s1", Cwd: repo}
 	Observe(state, "%1", ev, nt, now, logf)
 	data, err := os.ReadFile(filepath.Join(dir, "import.json"))
@@ -75,7 +81,7 @@ func TestObserveImports(t *testing.T) {
 	if spawned != 4 { // start, stop, stop, end
 		t.Fatalf("spawned %d workers", spawned)
 	}
-	if rec.Head == "" { // the worker read the git state of the session's directory (this repository; CI checks out a detached HEAD, so no branch)
+	if rec.Head == "" || rec.Branch == "" { // the worker read the git state of the session's directory
 		t.Fatalf("git state missing: %+v", rec)
 	}
 	// off: the journal is kept, nothing runs
@@ -124,5 +130,51 @@ func TestResolve(t *testing.T) {
 	}
 	if Resolve(nt) != nt || Resolve(filepath.Join(dir, "none")) != "" {
 		t.Fatal("path")
+	}
+}
+
+// The hook takes the journal's lock on every event, so git must not run under it, and a git that
+// never answers must end.
+func TestGitRunsOutsideTheLock(t *testing.T) {
+	dir, state := t.TempDir(), t.TempDir()
+	started := filepath.Join(dir, "started")
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\n: > '"+started+"'\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	old := gitTimeout
+	gitTimeout = time.Second
+	defer func() { gitTimeout = old }()
+	now := time.Now()
+	if _, err := Update(state, "s", func(j *Journal) bool { j.Record = Record{Created: now, Updated: now, Cwd: dir}; return true }); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); Finish(state, "s", "", now, t.Logf) }()
+	for i := 0; ; i++ {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if i > 500 {
+			t.Fatal("git never ran")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	free := make(chan struct{})
+	go func() { defer close(free); _, _ = Update(state, "s", func(*Journal) bool { return false }) }()
+	select {
+	case <-free:
+	case <-done:
+		t.Fatal("the worker ended first: the lock was not tested")
+	case <-time.After(700 * time.Millisecond):
+		t.Fatal("the journal is locked while git runs")
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("git was not given up on")
+	}
+	if j, _ := Load(state, "s"); !j.GitProbed {
+		t.Fatal("the probe is not recorded")
 	}
 }

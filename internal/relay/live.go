@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/w4jnl/flok/internal/agent"
+	"github.com/w4jnl/flok/internal/answer"
 	"github.com/w4jnl/flok/internal/relay/apns"
 	"github.com/w4jnl/flok/internal/snapshot"
 )
@@ -91,14 +93,18 @@ func liveRow(instance string, a snapshot.Agent) LiveRow {
 	return r
 }
 
-// needsYou is the sidebar's words for a block.
+// needsYou says what a blocked agent waits for, on an activity and in a permission's push.
 func needsYou(reason string) string {
 	switch {
-	case strings.HasPrefix(reason, "permission"):
-		if tool := strings.TrimPrefix(strings.TrimPrefix(reason, "permission"), ":"); tool != "" {
-			return "needs you: perm:" + tool
+	case answer.IsPermission(reason):
+		switch tool := strings.TrimPrefix(strings.TrimPrefix(reason, "permission"), ":"); {
+		case tool == "":
+			return "needs a permission"
+		case strings.EqualFold(tool, "bash"): // a command, for Claude Code and Copilot alike
+			return "wants to run " + tool
+		default:
+			return "wants to use " + tool
 		}
-		return "needs you: perm"
 	case reason != "":
 		return "needs you: " + reason
 	}
@@ -256,8 +262,9 @@ func (s *Server) live(t *tenant) {
 	}
 	for _, d := range devs {
 		off := d.Prefs != nil && d.Prefs.NoActivity
-		alert, alerting := s.liveAlert[d.Token]
+		alerts := s.liveAlert[d.Token]
 		delete(s.liveAlert, d.Token)
+		slices.SortStableFunc(alerts, func(a, b pendingAlert) int { return failedFirst(a) - failedFirst(b) })
 		hasOverview := false
 		for i := range d.Activities {
 			a := d.Activities[i]
@@ -271,12 +278,13 @@ func (s *Server) live(t *tenant) {
 					continue
 				}
 				delete(s.liveEnding, a.Token) // busy again before the phone reported the end: the activity goes on, if it is still there
-				if key := ov.json(); s.liveSent[a.Token] != key || alerting {
+				if key := ov.json(); s.liveSent[a.Token] != key || len(alerts) > 0 {
 					urgent := ov.Waiting > s.liveWaiting[a.Token]
 					j := liveJob{t: t, dev: d, act: &a, key: key, n: apns.Notification{Live: &apns.Live{Event: "update", ContentState: ov, Urgent: urgent}}}
-					if alerting { // the finished agent lights the overview up, with its sound, at once
+					if len(alerts) > 0 { // the finished agent lights the overview up, with its sound, at once
+						alert := alerts[0]
 						j.n.Title, j.n.Body, j.n.Sound, j.n.Live.Urgent = alert.n.Title, liveAlertBody(alert.n), alert.n.Sound, true
-						j.alert, alerting = &alert, false
+						j.alert, alerts = &alert, alerts[1:]
 					}
 					jobs = append(jobs, j)
 				}
@@ -300,7 +308,7 @@ func (s *Server) live(t *tenant) {
 				}
 			}
 		}
-		if alerting { // the overview is gone (ended, or switched off) since: the notification after all
+		for _, alert := range alerts { // an update carries one: the other finishes of this round, or all when the overview is gone (ended, or switched off) since, are notifications after all
 			go s.sendAlert(d, alert.n, alert.what, alert.kind)
 		}
 		pending := !s.liveStarted[d.Token].IsZero() && now.Sub(s.liveStarted[d.Token]) < 8*time.Hour
@@ -352,6 +360,25 @@ func (s *Server) pruneEndingLocked(devs []device, now time.Time) {
 	}
 }
 
+// failedFirst orders the finishes of one round: a failure is what the overview shows.
+func failedFirst(a pendingAlert) int {
+	if a.kind == KindError {
+		return 0
+	}
+	return 1
+}
+
+// forgetLiveOf drops what the rounds remember of a device that is gone and of its activities.
+func (s *Server) forgetLiveOf(d device) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.liveStarted, d.Token)
+	delete(s.liveAlert, d.Token)
+	for _, a := range d.Activities {
+		s.endDoneLocked(a.Token)
+	}
+}
+
 // endDoneLocked forgets an activity whose end is through (or given up on). The caller holds s.mu.
 func (s *Server) endDoneLocked(token string) {
 	delete(s.liveEnding, token)
@@ -360,7 +387,7 @@ func (s *Server) endDoneLocked(token string) {
 }
 
 func (s *Server) sendLive(j liveJob) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 	defer cancel()
 	tok, what := j.dev.ActivityStart, "start"
 	if j.act != nil {

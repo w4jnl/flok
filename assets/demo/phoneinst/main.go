@@ -1,6 +1,7 @@
 // Command phoneinst links two made-up flok instances, home and office, to a relay for the
 // README's phone screenshots (assets/demo/phone.sh): agents in every state, a remote host, and
-// the screens of assets/demo/screens for whoever looks at a pane, so nothing real is on screen.
+// the screens and feeds of assets/demo/screens for whoever looks at a pane, so nothing real is on
+// screen.
 // It answers an answer with an ack and runs until interrupted.
 package main
 
@@ -10,9 +11,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/w4jnl/flok/internal/agent"
+	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/link"
 	"github.com/w4jnl/flok/internal/snapshot"
 )
@@ -49,21 +54,49 @@ func main() {
 	run(*url, *token, *screens, "home", "mac-studio", home, []snapshot.Host{{Name: "beta", Mode: "full", State: "connected", Agents: 1}})
 	run(*url, *token, *screens, "office", "mbp-office", office, nil)
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, os.Kill)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	<-sig
 }
 
 func with(a snapshot.Agent, reason, tool, detail string, unseen int, since time.Time) snapshot.Agent {
 	a.Reason, a.Tool, a.Detail, a.Unseen, a.StateSince = reason, tool, detail, unseen, since
+	if a.State == agent.Blocked {
+		a.Ask = detail
+	}
 	return a
 }
 
-// run links one instance: its snapshot, then a screen for every subscription and an ack for
-// every answer.
+// feedOf is a screen fixture as the feed the app opens with: the prompt, the text, the tool calls.
+// An agent that waits gets a note alone, which makes the app show its screen: that is the picture
+// the README has.
+func feedOf(p pane, screen string) feed.Feed {
+	if p.a.State == agent.Blocked {
+		return feed.Feed{Reset: true, Note: "shown as its screen"}
+	}
+	f := feed.Feed{Reset: true}
+	for i, line := range strings.Split(screen, "\n") {
+		it := feed.Item{ID: strconv.Itoa(i), Kind: feed.KindText, At: p.a.StateSince}
+		if text, ok := strings.CutPrefix(line, "❯ "); ok {
+			it.Kind, it.Text = feed.KindPrompt, text
+		} else if text, ok := strings.CutPrefix(line, "⏺ "); ok {
+			it.Text = text
+			if tool, arg, ok := strings.Cut(text, "("); ok && !strings.Contains(tool, " ") {
+				it.Kind, it.Tool, it.Text = feed.KindTool, tool, tool+" "+strings.TrimSuffix(arg, ")")
+			}
+		}
+		if strings.TrimSpace(it.Text) != "" {
+			f.Items = append(f.Items, it)
+		}
+	}
+	return f
+}
+
+// run links one instance: its snapshot, then a screen and a feed for every subscription and an
+// ack for every answer.
 func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.Host) {
 	cl := link.New(link.Config{URL: url, Token: token, Name: name, Version: "0.7.0", Hostname: hostname})
 	s := snapshot.Snapshot{Hosts: hosts}
-	screens := map[string]string{}
+	screens, feeds := map[string]string{}, map[string]feed.Feed{}
 	sessions := map[string]bool{}
 	for _, p := range panes {
 		s.Agents = append(s.Agents, p.a)
@@ -73,7 +106,7 @@ func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.
 			ref = p.a.Host + ":" + ref
 		}
 		if b, err := os.ReadFile(filepath.Join(dir, p.screen)); err == nil {
-			screens[ref] = string(b)
+			screens[ref], feeds[ref] = string(b), feedOf(p, string(b))
 		}
 		if !sessions[p.a.Host+p.a.SessionName] {
 			sessions[p.a.Host+p.a.SessionName] = true
@@ -90,6 +123,7 @@ func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.
 			case m.Command != nil && m.Command.Kind == "subscribe" && m.Command.On:
 				cl.Forget(m.Command.Pane)
 				cl.Screen(m.Command.Pane, screens[m.Command.Pane])
+				cl.Feed(m.Command.Pane, feeds[m.Command.Pane])
 			case m.Command != nil && (m.Command.Kind == "answer" || m.Command.Kind == "seen"):
 				cl.Ack(m.Command.ID, "")
 			}

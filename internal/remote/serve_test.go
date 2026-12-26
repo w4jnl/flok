@@ -2,11 +2,14 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"github.com/w4jnl/flok/internal/feed"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -395,5 +398,155 @@ func TestServeFeed(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve did not end on EOF")
+	}
+}
+
+// gateTmux is a tmux server with one claude pane that can be stopped; it records what is typed
+// and takes its time, so two answers at once would mix.
+type gateTmux struct {
+	down  atomic.Bool
+	mu    sync.Mutex
+	typed []string
+}
+
+func (*gateTmux) Label() string { return "gate" }
+
+func (g *gateTmux) Run(args ...string) (string, error) {
+	if g.down.Load() {
+		return "", errors.New("no server running on /tmp/x")
+	}
+	if args[0] == "send-keys" {
+		g.mu.Lock()
+		g.typed = append(g.typed, args[len(args)-1])
+		g.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		return "", nil
+	}
+	if args[0] != "list-sessions" {
+		return "", nil
+	}
+	f := func(v ...string) string { return strings.Join(v, "\x1f") + "\n" }
+	own := ""
+	if strings.Contains(strings.Join(args, " "), "#{@flok-client-0a1b2c3d}") {
+		own = "/dev/ttys8"
+	}
+	return f("S", "$1", "main", "/p", "1", "1", "1", "1", "42", "7") +
+		f("P", "%1", "$1", "main", "@1", "1", "1", "1", "1", "claude", "/p", "/dev/ttys1", "9", "0", "", "", "0", "✳ job") +
+		f("C", "/dev/ttys7", "$1", "main", "5", "80", "24", "xterm", own) +
+		f("C", "/dev/ttys8", "$1", "main", "1", "80", "24", "xterm", own), nil
+}
+
+// While tmux is away a serve reports it once and sends no heartbeat, which would take the
+// error back on the local side; the tmux that returns is announced although the view is the
+// same. A frame with large files is read, and the focus follows the local side's own client.
+func TestServeTmuxGoneAndBack(t *testing.T) {
+	st := state.New(t.TempDir())
+	cfg := config.Default()
+	cfg.Sounds.Enabled = false
+	cfg.Sidebar.PollMs = 200
+	g := &gateTmux{}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = Serve(ctx, ServeDeps{Hello: proto.Hello{Proto: proto.Version},
+			NewPoller: func(s func(pane, kind string), onStore, onRestart func()) *poller.Poller {
+				return poller.New(poller.Deps{Cfg: cfg, Tmux: g, Store: st, Sound: s, Adapters: agent.Enabled([]string{"claude"})})
+			},
+			Inner: g, Store: st, In: inR, Out: outW, Heartbeat: 100 * time.Millisecond})
+	}()
+	frames := make(chan proto.Frame, 256)
+	go func() {
+		for rd := proto.NewReader(outR); ; {
+			f, err := rd.Next()
+			if err != nil {
+				return
+			}
+			frames <- f
+		}
+	}()
+	until := func(what string, ok func(proto.Frame) bool) proto.Frame {
+		t.Helper()
+		for deadline := time.After(20 * time.Second); ; {
+			select {
+			case f := <-frames:
+				if ok(f) {
+					return f
+				}
+			case <-deadline:
+				t.Fatalf("no %s", what)
+			}
+		}
+	}
+	isSnap := func(f proto.Frame) bool { return f.Type == proto.TypeSnap }
+	if f := until("snap", isSnap); f.Snap.Server != "42.7" || f.Snap.Focus.ClientTTY != "/dev/ttys7" {
+		t.Fatalf("first view: %+v", f.Snap)
+	}
+	_ = proto.Write(inW, proto.Frame{Type: proto.TypeVisible, On: true, Client: "@flok-client-#(touch x)"})
+	_ = proto.Write(inW, proto.Frame{Type: proto.TypeVisible, On: true, Client: "@flok-client-0a1b2c3d"})
+	until("focus on the local side's client", func(f proto.Frame) bool { return isSnap(f) && f.Snap.Focus.ClientTTY == "/dev/ttys8" })
+	g.down.Store(true)
+	until("poll error", func(f proto.Frame) bool {
+		return f.Type == proto.TypeError && strings.HasPrefix(f.Error, "poll: no server running")
+	})
+	for quiet := time.After(400 * time.Millisecond); quiet != nil; {
+		select {
+		case f := <-frames:
+			t.Fatalf("while the poll fails: %+v", f)
+		case <-quiet:
+			quiet = nil
+		}
+	}
+	g.down.Store(false)
+	until("snap after the recovery", isSnap)
+	big := make([]byte, 1650<<10)
+	go func() {
+		_ = proto.Write(inW, proto.Frame{Type: proto.TypeAnswer, ID: "1", Answer: &answer.Answer{Pane: "%9",
+			Files: []answer.File{{Name: "a.png", Mime: "image/png", Data: big}, {Name: "b.png", Mime: "image/png", Data: big}}}})
+	}()
+	if f := until("ack", func(f proto.Frame) bool { return f.Type == proto.TypeAck }); f.Error != "no agent in pane %9" {
+		t.Fatalf("ack %+v", f)
+	}
+	_ = inW.Close()
+}
+
+// Two answers into one pane at once do not mix their keys.
+func TestTypeAnswerOneAtATime(t *testing.T) {
+	g := &gateTmux{}
+	snap := merge.Snapshot{Agents: []agent.Agent{{PaneID: "%1", Kind: "claude"}}}
+	var wg sync.WaitGroup
+	for _, text := range []string{"one", "two", "three"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := TypeAnswer(g, snap, answer.Answer{Pane: "%1", Text: text, Keys: []string{"Enter"}}, nil); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if len(g.typed) != 6 {
+		t.Fatalf("typed %q", g.typed)
+	}
+	for i := 0; i < 6; i += 2 {
+		if g.typed[i] == "Enter" || g.typed[i+1] != "Enter" {
+			t.Fatalf("mixed: %q", g.typed)
+		}
+	}
+}
+
+func TestFeedSource(t *testing.T) {
+	if path, note := FeedSource(agent.Agent{Kind: "claude", Transcript: "/t.jsonl"}, true); path != "/t.jsonl" || note != "" {
+		t.Fatalf("%q %q", path, note)
+	}
+	for _, tc := range []struct {
+		a      agent.Agent
+		hooked bool
+		want   string
+	}{{agent.Agent{Kind: "copilot"}, true, "Copilot"}, {agent.Agent{Kind: "claude"}, false, "without hooks"}, {agent.Agent{Kind: "claude"}, true, "next event"}} {
+		if path, note := FeedSource(tc.a, tc.hooked); path != "" || !strings.Contains(note, tc.want) {
+			t.Errorf("%+v: %q %q", tc, path, note)
+		}
 	}
 }

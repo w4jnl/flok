@@ -43,11 +43,12 @@ const Template = `# flok configuration - https://github.com/w4jnl/flok
 #                             # a Claude turn/prompt is open or a pane lacks hooks, else once a minute
 # screen_poll_ms = 2000
 # capture_lines = 0           # extra scrollback lines for screen rules (0 = visible screen only)
+# stale_working_min = 30      # a row paused for background work looks idle by design; after this many
+                              # minutes that is no longer trusted, and an idle screen turns the row idle
 
 [agents]
 # enabled = ["claude", "copilot"]
 # manifest_dir = "~/.config/flok/agents"   # per-agent TOML overrides of the bundled manifests
-# use_herdr_cache = false     # also read herdr's manifest cache when herdr is installed
 # screen_rules = "auto"       # auto | always | never
 
 [keys]
@@ -83,8 +84,6 @@ const Template = `# flok configuration - https://github.com/w4jnl/flok
 [bar]                         # macOS menu bar companion (flok-bar), started by flok up
 # enabled = false
 # animate = true              # spin ◐◓◑◒ in the menu bar while an agent works
-# animate_ms = 0              # frame interval; 0 = the sidebar's spinner_ms (250, 4 fps); each frame
-                              # redraws the status item (CPU), 500 halves that
 # color = true                # icon teal while an agent works, icon and badge orange while one waits on
                               # you; the spinner stays in the menu bar colour (state palette; no extra CPU)
 # icon_size = 18              # icon height in points (16 = the usual systray size)
@@ -127,6 +126,8 @@ const Template = `# flok configuration - https://github.com/w4jnl/flok
 
 [theme]                       # Dracula; state tokens may name a colour or a hex value
 # mode = "auto"               # auto: follow the terminal background, asked at flok up | dark | light
+                              # the colours themselves, each a hex value: bg, current_line, fg, comment,
+                              # cyan, green, orange, pink, purple, red, yellow (docs/reference.md)
 # working = "cyan"
 # blocked = "orange"
 # done = "green"
@@ -166,7 +167,8 @@ const Template = `# flok configuration - https://github.com/w4jnl/flok
 `
 
 // WriteTemplate creates the config file with Template when it does not exist yet.
-// It returns true when a file was written.
+// It returns true when a file was written. The file may come to hold tokens ([link], [notify]), so
+// it is the user's alone.
 func WriteTemplate(path string) (bool, error) {
 	if _, err := os.Stat(path); err == nil {
 		return false, nil
@@ -176,5 +178,5 @@ func WriteTemplate(path string) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, err
 	}
-	return true, os.WriteFile(path, []byte(Template), 0o644)
+	return true, os.WriteFile(path, []byte(Template), 0o600)
 }

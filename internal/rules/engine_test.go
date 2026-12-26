@@ -9,7 +9,7 @@ import (
 )
 
 func TestBundledManifestsLoad(t *testing.T) {
-	set := Load("", false)
+	set := Load("")
 	for _, id := range []string{"claude", "copilot", "codex", "gemini", "opencode", "claude-code"} {
 		if set.Get(id) == nil {
 			t.Errorf("manifest %s missing", id)
@@ -30,7 +30,7 @@ func TestOSCProgressRegion(t *testing.T) {
 	if got := OSCProgress("", ""); got != "" {
 		t.Fatalf("unknown state must yield no region: %q", got)
 	}
-	m := Load("", false).Get("claude")
+	m := Load("").Get("claude")
 	// nothing on screen and a plain title: only the cleared progress bar says idle
 	res := m.Evaluate(NewScreen("", "plain").WithProgress("hidden", "0"))
 	if !res.Matched || res.State != agent.Idle || res.RuleID != "osc_progress_idle" {
@@ -42,7 +42,7 @@ func TestOSCProgressRegion(t *testing.T) {
 }
 
 func TestClaudeFixtures(t *testing.T) {
-	m := Load("", false).Get("claude")
+	m := Load("").Get("claude")
 	cases := []struct {
 		file  string
 		title string
@@ -82,7 +82,7 @@ func TestClaudeFixtures(t *testing.T) {
 }
 
 func TestCopilotFixtures(t *testing.T) {
-	m := Load("", false).Get("copilot")
+	m := Load("").Get("copilot")
 	sel, _ := os.ReadFile("testdata/copilot_selection.txt")
 	if res := m.Evaluate(NewScreen(string(sel), "")); !res.Matched || res.State != agent.Blocked {
 		t.Errorf("copilot selection: %+v", res)
@@ -131,7 +131,7 @@ priority = 5000
 region = "whole_recent"
 contains = ["magic word"]
 `), 0o644)
-	set := Load(dir, false)
+	set := Load(dir)
 	res := set.Get("claude").Evaluate(NewScreen("please say the magic word", ""))
 	if !res.Matched || res.RuleID != "custom" {
 		t.Fatalf("override: %+v", res)

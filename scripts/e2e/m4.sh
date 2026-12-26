@@ -40,7 +40,7 @@ expect "explain names the winning rule" '\* bash_permission_prompt' "$ex"
 
 paint "$CL" "$FIX/claude_model_picker.txt"
 expect_soon -t 6 "explain shows the hold rule" 'model_picker_menu.*\(hold\)' "$BIN" explain "$CLP"   # the fixture is on screen
-sleep 1.2   # two screen samples at 500 ms: the hold rule had its say
+sleep 1.2   # dwell: two screen samples at 500 ms: the hold rule had its say
 expect "model picker holds the previous state" '● ~clproj +prompt' "$(capture)"
 
 paint "$CL" "$FIX/claude_prompt_box.txt"

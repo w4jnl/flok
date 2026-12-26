@@ -26,7 +26,7 @@ sound_guard_passed || true   # past the per-pane repeat guard of the first bell
 rm -f "$T/bell"
 hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"b"}'
 hook claude '{"hook_event_name":"Stop","session_id":"b"}'
-sleep 1
+sleep 1   # dwell: no bell
 expect "Stop (focused agent) stays silent by default" '^no$' "$([ -f "$T/bell" ] && echo yes || echo no)"
 python3 - "$FLOK_CONFIG" <<'PY'
 import sys

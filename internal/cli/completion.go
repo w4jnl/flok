@@ -9,39 +9,52 @@ import (
 type command struct {
 	name, help string
 	flags      []string
+	args       string // its positional arguments, for the usage line; "" = takes none
 }
 
 var commands = []command{
-	{"up", "start or re-attach the sidebar session", []string{"--detach"}},
-	{"down", "stop the outer session", nil},
-	{"keep-awake", "keep the Mac awake while flok runs", nil},
-	{"link", "switch the relay link off and on; join a relay by code, approve, list, forget, leave, admin", nil},
-	{"phone", "pair the phone app by QR, list or forget phones", nil},
-	{"tenant", "the tenants on the relay: list, show, approve, remove (admin token)", nil},
-	{"status", "print sessions and agents once", []string{"--json"}},
-	{"jump", "switch to the newest agent needing input", []string{"--client"}},
-	{"next", "next agent pane", []string{"--client"}},
-	{"prev", "previous agent pane", []string{"--client"}},
-	{"toggle", "sidebar full width <-> rail", nil},
-	{"hide", "hide or show the sidebar", nil},
-	{"focus", "put the keyboard in the sidebar", nil},
-	{"reload", "restart the sidebar pane (re-reads config.toml)", nil},
-	{"keys", "keybinds help", []string{"--print", "--filter"}},
-	{"explain", "show matching screen-detection rules for a pane", nil},
-	{"doctor", "check the installation", nil},
-	{"theme", "show or switch the light/dark palette", nil},
-	{"install", "config, agent hooks, a starter tmux.conf", []string{"--config", "--claude", "--copilot", "--tmux-conf", "--tmux", "--tmux-resurrect"}},
-	{"host", "manage remote tmux servers (add, set, remove, connect, disconnect, list, status, front)", nil},
-	{"menu", "a tmux menu of the agents, sessions or servers over the work pane (prefix A / S / @)", nil},
-	{"last", "back to the previous session, window, pane, agent or server", nil},
-	{"completion", "print a shell completion script", nil},
-	{"version", "print the version", nil},
-	{"help", "show usage", nil},
+	{"up", "start or re-attach the sidebar session", []string{"--detach"}, ""},
+	{"down", "stop the outer session; your tmux server keeps running", nil, ""},
+	{"keep-awake", "keep the Mac awake while flok runs", nil, "[on|off|toggle|status]"},
+	{"link", "switch the relay link off and on; join a relay by code, approve, list, forget, leave, admin", nil, "…"},
+	{"phone", "pair the phone app by QR, list or forget phones", nil, "…"},
+	{"tenant", "the tenants on the relay: list, show, approve, rename, remove (admin token)", nil, "…"},
+	{"status", "print sessions and agents once", []string{"--json"}, ""},
+	{"jump", "switch to the newest agent needing input", []string{"--client"}, ""},
+	{"next", "next agent pane", []string{"--client"}, ""},
+	{"prev", "previous agent pane", []string{"--client"}, ""},
+	{"goto", "switch to an agent pane and bring the terminal window to the front", []string{"--no-focus"}, "[%12|beta:%12]"},
+	{"toggle", "sidebar full width <-> rail", []string{"--client"}, ""},
+	{"hide", "hide or show the sidebar", []string{"--client"}, ""},
+	{"focus", "put the keyboard in the sidebar, or back in the work pane", []string{"--client"}, ""},
+	{"reload", "restart the sidebar pane (re-reads config.toml)", []string{"--client"}, ""},
+	{"edit-config", "open config.toml in [bar] editor or the default app", []string{"--no-focus"}, ""},
+	{"keys", "keybinds help", []string{"--print", "--filter", "--open", "--client"}, ""},
+	{"explain", "show matching screen-detection rules for a pane", nil, "[%12 …]"},
+	{"doctor", "check the installation", nil, ""},
+	{"theme", "show or switch the light/dark palette", nil, "[auto|dark|light]"},
+	{"install", "config, agent hooks, a starter tmux.conf; --remove takes the hooks out again", []string{"--config", "--claude", "--copilot", "--tmux-conf", "--tmux", "--tmux-resurrect", "--remove"}, ""},
+	{"host", "manage remote tmux servers (add, set, remove, connect, disconnect, list, status, front)", nil, "…"},
+	{"menu", "a tmux menu of the agents, sessions or servers over the work pane (prefix A / S / @)", nil, "agents|sessions|servers"},
+	{"last", "back to the previous session, window, pane, agent or server", nil, "session|window|pane|agent|server"},
+	{"completion", "print a shell completion script", nil, "bash|zsh"},
+	{"version", "print the version", nil, ""},
+	{"help", "show usage", nil, "[command]"},
+}
+
+// internalCommands are run by flok itself, the agents, tmux or tmux-resurrect: --help explains
+// them, the completions leave them out.
+var internalCommands = []command{
+	{"sidebar", "run the sidebar UI in the current pane (used by flok up)", nil, ""},
+	{"hook", "hook receiver used by the agents (stdin JSON; never call by hand)", nil, "<agent> [--event <name>]"},
+	{"relay", "a flok key pressed inside a served host's tmux (bound there by flok while connected)", nil, "<command>"},
+	{"resurrect", "tmux-resurrect integration, called by its save hook", nil, "save <state-file>"},
+	{"serve", "run headless on this host for a flok on another machine", nil, "--stdio|--hello"},
 }
 
 var flagHelp = map[string]string{
 	"--detach": "create the outer session without attaching", "--json": "machine-readable output",
-	"--client": "inner client tty to drive", "--print": "dump the help as text", "--filter": "keep bindings matching a substring",
+	"--client": "inner client tty to drive", "--open": "in a tmux popup (a window before tmux 3.2)", "--no-focus": "leave the terminal window where it is", "--remove": "take the hooks out again", "--print": "dump the help as text", "--filter": "keep bindings matching a substring",
 	"--claude": "Claude Code hooks", "--copilot": "Copilot CLI hooks", "--tmux": "print the tmux.conf snippet", "--tmux-conf": "write a starter tmux.conf when there is none", "--config": "write the default config.toml", "--tmux-resurrect": "print the tmux-resurrect snippet",
 }
 
@@ -87,18 +100,20 @@ func bashCompletion() string {
 	b.WriteString("        keep-awake) COMPREPLY=( $(compgen -W \"on off toggle status\" -- \"$cur\") ) ;;\n")
 	b.WriteString("        link) [ \"$COMP_CWORD\" -eq 2 ] && COMPREPLY=( $(compgen -W \"on off toggle status join approve list forget leave admin\" -- \"$cur\") ) ;;\n")
 	b.WriteString("        phone) [ \"$COMP_CWORD\" -eq 2 ] && COMPREPLY=( $(compgen -W \"pair list forget\" -- \"$cur\") ) ;;\n")
-	b.WriteString("        tenant) [ \"$COMP_CWORD\" -eq 2 ] && COMPREPLY=( $(compgen -W \"list show approve remove\" -- \"$cur\") ) ;;\n")
+	b.WriteString("        tenant) [ \"$COMP_CWORD\" -eq 2 ] && COMPREPLY=( $(compgen -W \"list show approve rename remove\" -- \"$cur\") ) ;;\n")
 	b.WriteString("        explain) COMPREPLY=( $(compgen -W \"$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)\" -- \"$cur\") ) ;;\n")
 	b.WriteString("        jump|next|prev)\n            if [ \"$prev\" = --client ]; then\n")
 	b.WriteString("                COMPREPLY=( $(compgen -W \"$(tmux list-clients -F '#{client_tty}' 2>/dev/null)\" -- \"$cur\") )\n")
 	b.WriteString("            else\n                COMPREPLY=( $(compgen -W \"--client\" -- \"$cur\") )\n            fi ;;\n")
 	b.WriteString("        keys)\n            if [ \"$prev\" = --filter ]; then return 0; fi\n")
-	b.WriteString("            COMPREPLY=( $(compgen -W \"--print --filter\" -- \"$cur\") ) ;;\n")
+	b.WriteString("            COMPREPLY=( $(compgen -W \"--print --filter --open --client\" -- \"$cur\") ) ;;\n")
 	b.WriteString(`        host)
             if [ "$COMP_CWORD" -eq 2 ]; then
-                COMPREPLY=( $(compgen -W "add set remove connect disconnect list status front next prev last menu install reconnect" -- "$cur") )
+                COMPREPLY=( $(compgen -W "add set remove connect disconnect list status front next prev last menu install reconnect notes" -- "$cur") )
             else
                 case "${COMP_WORDS[2]}" in
+                    notes) if [ "$COMP_CWORD" -eq 3 ]; then COMPREPLY=( $(compgen -W "$(flok host list --names 2>/dev/null)" -- "$cur") )
+                         else COMPREPLY=( $(compgen -W "on off --take" -- "$cur") ); fi ;;
                     remove|connect|disconnect|front|reconnect) COMPREPLY=( $(compgen -W "$(flok host list --names 2>/dev/null) local" -- "$cur") ) ;;
                     install) if [ "$COMP_CWORD" -eq 3 ]; then COMPREPLY=( $(compgen -W "$(flok host list --names 2>/dev/null)" -- "$cur") )
                          else case "$prev" in
@@ -123,10 +138,18 @@ func bashCompletion() string {
             fi ;;
         menu)
             [ "$COMP_CWORD" -eq 2 ] && COMPREPLY=( $(compgen -W "agents sessions servers" -- "$cur") ) ;;
+        last)
+            [ "$COMP_CWORD" -eq 2 ] && COMPREPLY=( $(compgen -W "session window pane agent server" -- "$cur") ) ;;
+        theme)
+            [ "$COMP_CWORD" -eq 2 ] && COMPREPLY=( $(compgen -W "auto dark light" -- "$cur") ) ;;
+        goto)
+            COMPREPLY=( $(compgen -W "--no-focus $(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)" -- "$cur") ) ;;
+        help)
+            [ "$COMP_CWORD" -eq 2 ] && COMPREPLY=( $(compgen -W "` + strings.Join(commandNames(), " ") + `" -- "$cur") ) ;;
 `)
 	for _, c := range commands {
 		switch c.name {
-		case "completion", "explain", "jump", "next", "prev", "keys", "host", "phone", "link", "tenant":
+		case "completion", "explain", "jump", "next", "prev", "keys", "goto", "host", "phone", "link", "tenant":
 			continue
 		}
 		if len(c.flags) > 0 {
@@ -155,14 +178,22 @@ func zshCompletion() string {
 	b.WriteString("        tenant) (( CURRENT == 3 )) && _values 'tenant' 'list[the tenants]' 'show[a tenant'\\''s floks and phones]' 'approve[let a flok into a tenant]' 'rename[call a tenant something else]' 'remove[remove a tenant]' ;;\n")
 	b.WriteString("        explain)\n            local -a panes\n            panes=(${(f)\"$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)\"})\n            _describe -t panes 'pane' panes ;;\n")
 	b.WriteString("        jump|next|prev)\n            _arguments '--client[inner client tty to drive]:tty:($(tmux list-clients -F \"#{client_tty}\" 2>/dev/null))' ;;\n")
-	b.WriteString("        keys)\n            _arguments '--print[dump the help as text]' '--filter[keep bindings matching a substring]:filter' ;;\n")
+	b.WriteString("        keys)\n            _arguments '--print[dump the help as text]' '--filter[keep bindings matching a substring]:filter' '--open[in a tmux popup (a window before tmux 3.2)]' '--client[inner client tty to drive]:tty' ;;\n")
 	b.WriteString(`        host)
             if (( CURRENT == 3 )); then
                 _values 'host command' 'add[register a remote tmux server]' 'set[change a host in place]' 'remove[forget a host]'                     'connect[enable a host]' 'disconnect[disable a host]' 'list[show the hosts]' 'status[connect once and report]' 'front[bring its work pane next to the sidebar]' \
                     'next[next server to the front]' 'prev[previous server to the front]' 'last[the previous server again]' 'menu[a tmux menu of the servers]' \
-                    'install[put or upgrade flok on the host from here]' 'reconnect[redial the host now]'
+                    'install[put or upgrade flok on the host from here]' 'reconnect[redial the host now]' 'notes[whether its session reports go into nt from here]'
             else
                 case ${words[3]} in
+                    notes)
+                        if (( CURRENT == 4 )); then
+                            local -a hosts
+                            hosts=(${(f)"$(flok host list --names 2>/dev/null)"})
+                            _describe -t hosts 'host' hosts
+                        else
+                            _values 'notes' on off --take
+                        fi ;;
                     remove|connect|disconnect|front|reconnect)
                         local -a hosts
                         hosts=(${(f)"$(flok host list --names 2>/dev/null)"} local)
@@ -193,10 +224,17 @@ func zshCompletion() string {
             fi ;;
         menu)
             (( CURRENT == 3 )) && _values 'menu' 'agents[the agents, 1-9 open one]' 'sessions[the sessions in front]' 'servers[local and the hosts]' ;;
+        last) (( CURRENT == 3 )) && _values 'last' session window pane agent server ;;
+        theme) (( CURRENT == 3 )) && _values 'theme' auto dark light ;;
+        goto)
+            local -a panes
+            panes=(${(f)"$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)"})
+            _arguments '--no-focus[leave the terminal window where it is]' '1:pane:($panes)' ;;
+        help) (( CURRENT == 3 )) && _describe -t commands 'flok command' cmds ;;
 `)
 	for _, c := range commands {
 		switch c.name {
-		case "completion", "explain", "jump", "next", "prev", "keys", "host", "phone", "link", "tenant":
+		case "completion", "explain", "jump", "next", "prev", "keys", "goto", "host", "phone", "link", "tenant":
 			continue
 		}
 		if len(c.flags) == 0 {

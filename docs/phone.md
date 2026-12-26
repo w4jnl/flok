@@ -98,6 +98,11 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   sideways instead, and the choice is kept). It follows the bottom while you are there; scroll
   up to read and it holds still as the screen changes under it, until you scroll back down or
   tap the arrow in the corner (iOS 18 and later; before it the screen keeps to the bottom).
+  An agent that waits for a permission opens on its screen, with the whole command and **Approve**
+  and **Deny** above it; what you send answers the prompt you saw, and when that one is gone
+  the Mac refuses it. Words sent to such an agent are asked about first, since the Enter after
+  them would approve. What could not be sent stays in the field with the reason, one draft per
+  agent, and *Not connected · last update 14:02* says when the picture is old.
   Below it a key bar (`1 2 3 y n ↵ esc ↑ ↓`, Ctrl-C behind a
   confirmation) and a reply field. When Claude Code asks with its question form (tabs, numbered
   options, checkboxes), a banner over the screen names the questions and **Answer** opens the
@@ -123,11 +128,12 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   Before iOS 26 it is Apple's speech recognition.
 - **The share sheet**: *flok* is among the apps when you share screenshots, photos, a PDF,
   text or a link; pick the agent, add a few words, send.
-- **Pushes**, one per agent that needs you, worded like the sidebar: the agent as the title,
-  `home · api` under it, `● needs you: perm:Bash` (for a question, the question itself:
+- **Pushes**, one per agent that needs you, in plain words: the agent as the title,
+  `home · api` under it, `● wants to run Bash`, `● wants to use Edit` or, when the tool is not
+  known, `● needs a permission` (for a question, the question itself:
   `● needs you: Fruit: Which fruits do you like?`), flok's own sounds and a state tile.
   Permission prompts carry **Approve** (Enter on the highlighted choice) and **Deny** (Escape)
-  for the Lock Screen, every push **Reply…** (the system's text field with the keyboard's
+  for the Lock Screen, every other push **Reply…** (the system's text field with the keyboard's
   dictation, an Apple Watch dictates it too; typed into the agent, then Enter) and **Mute
   1 h**. A long press opens a card with the agent's
   screen as it is now, fetched from the relay rather than sent through Apple, and keys to answer

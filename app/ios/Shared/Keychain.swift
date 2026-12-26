@@ -44,6 +44,35 @@ enum Keychain {
         return nil
     }
 
+    /// An item the keychain gives out only while the phone is unlocked, for the notification's
+    /// card: an extension is not told whether it is drawn on a locked phone, but this item turns
+    /// unreadable there (some ten seconds after the lock), and then the card types nothing.
+    private static let probe = "unlockedProbe"
+
+    /// `found`: unlocked. `locked`: locked. `missing`: the app has not run since it learned this.
+    static func readProbe() -> Read { read(probe) }
+
+    /// Why the card may not type now; nil when it may.
+    static func cardRefusal(_ probe: Read) -> String? {
+        switch probe {
+        case .found: nil
+        case .locked: "unlock the phone to answer"
+        case .missing: "open flok once to answer from here"
+        }
+    }
+
+    /// Puts the item there once; on a locked phone the read says so and nothing is written.
+    static func keepProbe() {
+        guard read(probe) == .missing else { return }
+        SecItemAdd([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: probe,
+            kSecValueData as String: Data("1".utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ] as CFDictionary, nil)
+    }
+
     /// Writes the value; an empty one removes the item.
     static func set(_ value: String, for key: String) {
         let query: [String: Any] = [

@@ -1,6 +1,7 @@
 package notes
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/w4jnl/flok/internal/state"
 )
 
 // Dir is where the journals live: one JSON file per session under the state dir.
@@ -69,28 +72,7 @@ func Update(stateDir, session string, fn func(j *Journal) bool) (Journal, error)
 	if !fn(&j) {
 		return j, nil
 	}
-	return j, save(p, j)
-}
-
-func save(p string, j Journal) error {
-	data, err := json.Marshal(j)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), filepath.Base(p)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), p)
+	return j, state.WriteJSONAtomic(p, j)
 }
 
 // All reads every journal in the state dir, for serve's resend and the sweep.
@@ -140,20 +122,30 @@ func Prune(stateDir string, now time.Time) {
 	}
 }
 
-// gitState is the branch and short head of the repository at dir; "" outside one. Two git
-// calls, run at a session's start and end only.
+// gitTimeout is what the two git calls get together.
+var gitTimeout = 2 * time.Second
+
+// gitState is the branch and short head of the repository at dir; "" outside one, or when git does
+// not answer in time. Two git calls, run at a session's start and end only.
 func gitState(dir string) (branch, head string) {
 	if dir == "" {
 		return "", ""
 	}
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	git := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+		cmd.WaitDelay = 200 * time.Millisecond // a child git left behind may hold the pipe open
+		return cmd.Output()
+	}
+	out, err := git("rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return "", ""
 	}
 	if branch = strings.TrimSpace(string(out)); branch == "HEAD" {
 		branch = ""
 	}
-	if out, err := exec.Command("git", "-C", dir, "rev-parse", "--short", "HEAD").Output(); err == nil {
+	if out, err := git("rev-parse", "--short", "HEAD"); err == nil {
 		head = strings.TrimSpace(string(out))
 	}
 	return branch, head

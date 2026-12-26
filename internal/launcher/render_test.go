@@ -54,7 +54,7 @@ func TestPaneCommandsUseEnvNotDashE(t *testing.T) {
 	if cmd != "env FLOK_OUTER=1 FLOK_RIGHT_PANE=%3 '/opt/flok bin/flok' sidebar" {
 		t.Fatalf("sidebar command: %q", cmd)
 	}
-	if got := attachLoopCommand("/usr/local/bin/flok"); got != "env FLOK_OUTER=1 '/usr/local/bin/flok' _attach-loop" {
+	if got := attachLoopCommand("/usr/local/bin/flok"); got != "env FLOK_OUTER=1 /usr/local/bin/flok _attach-loop" {
 		t.Fatalf("attach loop command: %q", got)
 	}
 }

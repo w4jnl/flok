@@ -391,3 +391,21 @@ func TestHooklessNameStaysWhileThePathMoves(t *testing.T) {
 		t.Fatalf("a cd must not rename the row: %+v", a)
 	}
 }
+
+// The spinner's override of an idle hook state counts from when the spinner appeared, not from
+// when the pane was first seen.
+func TestSpinnerOverrideCountsFromTheSpinner(t *testing.T) {
+	tr := NewTracker()
+	ads := agent.Enabled([]string{"claude"})
+	start := time.Now()
+	hook := map[string]agent.Agent{"%1": {PaneID: "%1", Kind: "claude", State: agent.Idle, HasHooks: true, StateSince: start}}
+	build := func(title string, at time.Duration) agent.Agent {
+		return tr.Build(Inputs{Tmux: snap(title, "$2"), ClientTTY: "/dev/ttys9", Adapters: ads, Hook: hook, Now: start.Add(at)}).Agents[0]
+	}
+	build("✳ job", 0)
+	build("◑ job", time.Hour)
+	a := build("◑ job", time.Hour+time.Second)
+	if want := start.Add(time.Hour); a.State != agent.Working || !a.StateSince.Equal(want) || !a.TurnStarted.Equal(want) {
+		t.Fatalf("state %s since %v, turn %v, want %v", a.State, a.StateSince, a.TurnStarted, want)
+	}
+}

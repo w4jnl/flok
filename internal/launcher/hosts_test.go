@@ -7,6 +7,7 @@ import (
 
 	"github.com/w4jnl/flok/internal/hosts"
 	"github.com/w4jnl/flok/internal/remote"
+	"github.com/w4jnl/flok/internal/tmux"
 )
 
 func TestHostCommands(t *testing.T) {
@@ -24,11 +25,16 @@ func TestHostCommands(t *testing.T) {
 		{hosts.Host{Target: "beta", Socket: "agents", Session: "work"}, "main", "tmux -L agents new-session -A -s work"},
 		{hosts.Host{Target: "beta", Term: "screen-256color"}, "main", "export TERM=screen-256color; tmux attach-session || tmux new-session -s main"},
 	} {
-		if got := hostAttachCommand(tc.h, tc.def); got != tc.want {
+		if got := hostAttachCommand(tc.h, tc.def, ""); got != tc.want {
 			t.Errorf("%+v/%q: %q, want %q", tc.h, tc.def, got, tc.want)
 		}
 	}
-	if strings.Contains(hostAttachLoopCommand("/x", "b")+hostAttachCommand(hosts.Host{}, "main"), " -e ") {
+	// the client's tty is left in this flok's option once it is attached, whichever way it got in
+	opt := " " + tmux.ShellJoin([]string{";", "set-option", "-gqF", "@flok-client-0a1b2c3d", "#{client_tty}"})
+	if got, want := hostAttachCommand(hosts.Host{Target: "beta"}, "main", "@flok-client-0a1b2c3d"), "tmux attach-session"+opt+" || tmux new-session -s main"+opt; got != want {
+		t.Errorf("with a client option: %q, want %q", got, want)
+	}
+	if strings.Contains(hostAttachLoopCommand("/x", "b")+hostAttachCommand(hosts.Host{}, "main", ""), " -e ") {
 		t.Fatal("no -e flags: tmux 2.7 lacks them")
 	}
 }

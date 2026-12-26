@@ -8,7 +8,7 @@ stay untouched.
 
 flok is a narrow sidebar pane next to your normal tmux: the servers when there is more than one,
 the sessions, the agents below with their state, a sound when an agent needs you, tmux menus of
-all three, and a `prefix ?` popup with your live keybinds. Agents can run wherever the work is:
+all three, and a popup with your live keybinds. Agents can run wherever the work is:
 a host runs the same flok over your ssh config, and its agents arrive in the one sidebar, its
 tmux a key press away. A menu bar item on the Mac and an app on the iPhone show the same states
 while the terminal is out of sight. With [nt](https://github.com/w4jnl/nt), the notes tool,
@@ -34,7 +34,7 @@ weekly digests; flok is the one hook receiver, nt the one writer of the notes.
 
 ## Setup
 
-Current version: 0.12.0 · [release notes](CHANGELOG.md). Needs tmux 2.7 or newer (everything
+Current version: 0.14.3 · [release notes](CHANGELOG.md). Needs tmux 2.7 or newer (everything
 from 3.3) and Claude Code or Copilot CLI; details under [Requirements](#requirements).
 
 1. Install the binary. Homebrew, on macOS or Linux:
@@ -44,12 +44,14 @@ from 3.3) and Claude Code or Copilot CLI; details under [Requirements](#requirem
    Or a prebuilt static binary from the [releases page](https://github.com/w4jnl/flok/releases)
    (Linux and macOS, `amd64` and `arm64`, no Go, no root):
    ```sh
-   ver=0.12.0; os=$(uname -s | tr A-Z a-z); arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+   ver=0.14.3; os=$(uname -s | tr A-Z a-z); arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
    curl -fsSLO "https://github.com/w4jnl/flok/releases/download/v$ver/flok_${ver}_${os}_${arch}.tar.gz"
    curl -fsSLO "https://github.com/w4jnl/flok/releases/download/v$ver/sha256sums.txt"
    shasum -a 256 -c --ignore-missing sha256sums.txt
    mkdir -p ~/.local/bin && tar -xzf "flok_${ver}_${os}_${arch}.tar.gz" --strip-components=1 -C ~/.local/bin "flok_${ver}_${os}_${arch}/flok"
    ```
+   From the first release after 0.14.3 on, `gh attestation verify <tarball> -R w4jnl/flok` also
+   proves that this repository's release workflow built it.
 2. Wire it up. This writes a commented `config.toml` with the defaults, installs the Claude Code
    hooks in `~/.claude/settings.json` and writes the Copilot CLI hooks when `~/.copilot` exists:
    ```sh
@@ -62,7 +64,8 @@ from 3.3) and Claude Code or Copilot CLI; details under [Requirements](#requirem
    and tpm with sensible, yank, resurrect, continuum and the Dracula status line, installed at
    the first tmux start. Every line is annotated;
    [read it first](internal/install/tmux.conf.tmpl). `flok install --tmux-conf` writes it
-   without asking, never over a file that exists.
+   without asking, never over a file that exists. `flok install --remove` takes the hooks out
+   again ([uninstalling](docs/troubleshooting.md#uninstalling)).
 3. Restart the Claude Code and Copilot sessions that are already running. Hooks load at start.
 4. Start flok from a plain terminal, not from inside tmux:
    ```sh
@@ -109,7 +112,8 @@ you already have, and reuses herdr's detection manifests and sounds under Apache
 
 ## Features
 
-- **Every agent in one panel**, in a stable order (`1`-`9` always mean the same agent), with
+- **Every agent in one panel**, in a stable order (rows keep their place, and `1`-`9` pick the same
+  agent in the sidebar and in the tmux menu), with
   its state and what it does: working with the tool and the time (`Bash 0:42`), blocked
   (`perm:Bash`, `question`), paused while background work runs, done with an unread count,
   idle. The agents' own hooks are the source of truth; Claude's session registry, pane titles
@@ -119,7 +123,8 @@ you already have, and reuses herdr's detection manifests and sounds under Apache
   host; their tmux comes next to the sidebar with one key, and flok's keys work inside it. A host
   runs `flok serve` over ssh (`flok host install` puts it there), or is read through its tmux
   alone. [Remote hosts](docs/remote-hosts.md)
-- **Straight to the one that needs you**: `prefix o` jumps there, `Enter` or a click opens any
+- **Straight to the one that needs you**: `prefix o` jumps there (once flok may have that key,
+  see [Keys](#keys)), `Enter` or a click opens any
   row, and tmux menus list the agents, sessions and servers (`prefix A`, `S`, `@`).
 - **Sounds** for an agent that blocks or finishes in a pane you are not looking at, debounced.
 - **Rail and hide**: the sidebar at six columns or none, one keystroke away.
@@ -153,17 +158,21 @@ In tmux (your prefix):
 | `prefix b` | toggle the sidebar between full width and the rail |
 | `prefix B` | hide / show the sidebar (zooms the work pane) |
 | `prefix g` | move the keyboard into the sidebar, or back to the work pane |
-| `prefix o` | jump to the newest agent needing input, else the newest finished one |
+| `prefix o` ¹ | jump to the newest agent needing input, else the newest finished one |
 | `prefix a` | next agent pane, in sidebar order |
 | `prefix A` | a tmux menu of the agents over the work pane: `1`-`9` open one, remote ones tagged `@host` (tmux 3.0+) |
 | `prefix S` | the same for the sessions of the server in front, the current one marked |
 | `prefix @` | the same for the servers (as in `@beta`): local and the hosts with their state |
 | `prefix u` | keep the Mac awake, display on, while flok runs; toggles, the state shows on the status line (macOS) |
 | `prefix U` | switch the relay link (`[link] url`) off and on again; the state shows on the status line and in the sidebar |
-| `prefix ?` | keybinds help popup (`?` inside the sidebar opens the same) |
+| `prefix ?` ¹ | keybinds help popup (`?` inside the sidebar opens the same) |
 | `prefix N` / `prefix P` | next / previous server to the front (local, then the hosts in order, wrapping) |
 | `prefix O` | the previous server again (back and forth) |
 | `prefix F1` … `F9` | server N to the front: F1 is local, F2 the first host |
+
+¹ tmux has its own `prefix o` (next pane) and `prefix ?` (list keys), and flok takes only keys that
+nothing else uses. To give it these two, set `bind = "all"` under `[keys]` in config.toml, or pick
+other keys: `J = "jump"` under `[keys.map]`. `?` inside the sidebar opens the help either way.
 
 The sidebar binds these in your tmux server when it starts and removes them when it ends;
 nothing goes into tmux.conf. Which keys it may take over, the keys inside the sidebar, and going
@@ -218,7 +227,7 @@ What that means in practice:
   `brew upgrade`.
 - Bug reports with a reproduction are welcome; support is best effort.
 
-flok is at 0.12.0 (2026-10-29). [`CHANGELOG.md`](CHANGELOG.md) lists what changed in every
+flok is at 0.14.3 (2026-12-02). [`CHANGELOG.md`](CHANGELOG.md) lists what changed in every
 release, newest first; the same text is on each GitHub release.
 
 ## Credits and license

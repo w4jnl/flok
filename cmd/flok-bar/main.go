@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"fyne.io/systray"
 
@@ -37,15 +38,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, "flok-bar:", err)
 		os.Exit(1)
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	for range 10 { // `flok up` looking whether a bar runs holds the lock for a moment
+		if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "flok-bar: already running")
 		os.Exit(0)
 	}
 	defer lock.Close()
-	// Started by hand (not by `flok up`): leave the pid where `flok down` and doctor look.
-	if _, err := os.Stat(filepath.Join(dir, "flok-bar.pid")); err != nil {
-		_ = os.WriteFile(filepath.Join(dir, "flok-bar.pid"), []byte(strconv.Itoa(os.Getpid())), 0o644)
-	}
+	// The lock says that a bar runs, the pid which process `flok down` ends: only its holder writes it.
+	_ = os.WriteFile(filepath.Join(dir, "flok-bar.pid"), []byte(strconv.Itoa(os.Getpid())), 0o644)
 	b := newBar(cfg, dir)
 	systray.Run(b.onReady, b.onExit)
 }

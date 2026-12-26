@@ -17,11 +17,11 @@ struct AttachmentChip: View {
                 Text("\(file.sizeLabel) · typed as its path after your words").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            Button(action: onRemove) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+            Button(action: onRemove) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Remove the file")
         }
-        .padding(6)
+        .padding(.leading, 6)
         .background(Color(UIColor.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
     }
 }

@@ -119,11 +119,13 @@ func hostLabel(host string) string {
 
 var rollupGlyph = map[agent.State]string{agent.Working: "◐", agent.Blocked: "●", agent.Done: "✓", agent.Idle: "○", agent.Paused: "◍"}
 
-// agentMenuItems lists the agents as the sidebar and the menu bar do: attention first, remote
-// ones tagged with their host; an entry opens the pane.
+// agentMenuItems lists the agents in the sidebar's order, so 1-9 pick the same agent in both,
+// remote ones tagged with their host; an entry opens the pane.
+const maxMenuAgents = 30 // tmux drops a menu taller than the terminal
+
 func agentMenuItems(s snapshot.Snapshot, now time.Time, bin string) []menuItem {
 	var items []menuItem
-	for i, r := range bar.Rows(s, now, 30) {
+	for i, r := range bar.Rows(s, now, maxMenuAgents) {
 		mark := "  "
 		if r.Attention {
 			mark = "● "
@@ -136,6 +138,9 @@ func agentMenuItems(s snapshot.Snapshot, now time.Time, bin string) []menuItem {
 	}
 	if len(items) == 0 {
 		items = append(items, menuItem{Name: "  no agents", Key: "", Cmd: ""})
+	}
+	if more := bar.MoreAgents(s, maxMenuAgents); more != "" {
+		items = append(items, menuItem{Name: "-  " + more}) // "-": tmux shows it dimmed, not to be picked
 	}
 	return append(items, menuItem{},
 		menuItem{Name: "sessions…", Key: "S", Cmd: runFlok(bin, "menu", "sessions")},
@@ -199,7 +204,7 @@ func serverMenuItems(s snapshot.Snapshot, order []string, bin string) []menuItem
 				case "connected", "stale":
 					label += fmt.Sprintf(" · %s · %d", h.Mode, h.Agents)
 				default:
-					label += " · " + h.State
+					label += " · " + h.StateLabel()
 				}
 			}
 		}

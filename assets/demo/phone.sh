@@ -41,7 +41,7 @@ xcrun simctl keychain "$U" reset                                 # and knows no 
 
 # the push the test asks for: what the relay sends for api's permission prompt
 cat > "$W/perm.apns" <<'APNS'
-{"aps":{"alert":{"title":"api","subtitle":"home · api","body":"● needs you: perm:Bash"},"category":"FLOK_PERMISSION","sound":"flok-request.caf","badge":2,"mutable-content":1,"thread-id":"home","interruption-level":"time-sensitive"},
+{"aps":{"alert":{"title":"api","subtitle":"home · api","body":"● wants to run Bash"},"category":"FLOK_PERMISSION","sound":"flok-request.caf","badge":2,"mutable-content":1,"thread-id":"home","interruption-level":"time-sensitive"},
  "instance":"home","pane":"%3","kind":"blocked","reason":"permission:Bash","agent":"api","host":"","session":"api","push_kind":"permission"}
 APNS
 ( while :; do

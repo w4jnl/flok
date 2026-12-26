@@ -41,8 +41,8 @@ Pushes do not reach the simulator from APNs, but a payload file can be delivered
 
 ```sh
 xcrun simctl push booted nl.w4j.flok payload.apns
-# payload.apns: {"aps":{"alert":{"title":"Home · api","body":"needs you: perm:Bash"},"category":"FLOK_PERMISSION","sound":"default"},
-#                "instance":"Home","pane":"%12","kind":"blocked","reason":"permission:Bash"}
+# payload.apns: {"aps":{"alert":{"title":"api","subtitle":"Home · api","body":"● wants to run Bash"},"category":"FLOK_PERMISSION","sound":"default"},
+#                "instance":"Home","pane":"%12","kind":"blocked","reason":"permission:Bash","since":"2026-12-26T09:00:00Z"}
 ```
 
 ## On a phone
@@ -72,7 +72,8 @@ entitlement, and nothing else changes.
    with the Camera app (it opens flok) or in the app's Pair sheet, then Settings → Enable
    notifications. The phone gets a key of its own from the relay (`POST /api/pair`), and the
    APNs token is handed to the relay (`/api/devices`) and shows as registered. `flok phone forget`
-   on the Mac revokes a phone.
+   on the Mac revokes a phone. A pairing link opened from outside the app is asked about first,
+   and names the relay it would replace.
 
 ## Notifications
 
@@ -83,7 +84,8 @@ extensions dress the push: `FlokNotificationService` adds the state tile (`Tiles
 `make icons`), `FlokNotificationContent` is the expanded card (`Shared/NotificationCard.swift`,
 JetBrains Mono from `Shared/Fonts`) that fetches the screen from the relay and answers with
 keys. It reads the relay's address and the device token from the keychain group the app shares
-(`keychain-access-groups` in both entitlements), so it works once the app ran after an update.
+(`keychain-access-groups` in both entitlements), so it works once the app ran after an update. Its
+keys work on an unlocked phone only: it probes a keychain item a locked phone cannot read.
 
 ## Live Activity
 
@@ -100,11 +102,16 @@ notifications too" turns that off). A simulator build needs signing (`-allowProv
 
 Answers go through the relay's allowlist: text (a short line typed as keys, a longer or
 multi-line one pasted through a tmux buffer, with an instance that takes it), the named keys
-the key bar offers (Enter, Esc, arrows, Tab, Backspace; Ctrl-C behind a confirmation) and one
-file (an image shrunk here to about 1568 px as JPEG, or a PDF; the instance saves it next to
-the agent and types its path after the words, which Claude Code and Copilot read). Approve on
-a permission push sends Enter (the highlighted choice), Deny sends Escape, Reply… opens the
-system's text field (dictation included, on the Watch too) and types it, then Enter. A
+the key bar offers (Enter, Esc, arrows, Tab, Backspace; Ctrl-C behind a confirmation) and up to
+six files (images shrunk here to about 1568 px as JPEG, or PDFs; the instance saves them next to
+the agent and types their paths after the words, which Claude Code and Copilot read). Approve on
+a permission push sends Enter (the highlighted choice), Deny sends Escape; Reply… on the others
+opens the system's text field (dictation included, on the Watch too) and types it, then Enter. A
+permission has no Reply: Enter after the words would approve it, so the composer asks first and
+the share sheet does not offer such an agent. Every answer says which prompt it was for, as it was
+on screen (`Shared/Expect.swift`), and flok refuses one whose prompt is gone. What did not go
+through stays in the draft with the reason (`Model/Drafts.swift`, one per agent, in memory);
+"sent, not confirmed" is never sent again by itself. A
 question Claude Code asks with its form comes as the form itself (`Views/QuestionFormView.swift`,
 the choices in `FormDraft`): the phone sends the choices, the instance presses them into the
 agent's own form key by key and reads the screen after each, so Claude gets what a keyboard
@@ -147,15 +154,20 @@ the voice path is tried on a phone (`make ios-device`).
   (shared with the extensions); `Shared/Attach.swift` the file an answer carries.
 - `Model/Relay.swift`: the client: the live WebSocket (reconnect with backoff, subscriptions
   resent), the HTTP calls, the badge.
+- `Model/Presence.swift`: what the agent screen says of an agent that is gone or away, the
+  connection strip, the permission banner and which view opens, pure.
+- `Shared/Expect.swift`, `Shared/SendFailure.swift`, `Shared/ShareChoice.swift`: what an answer is
+  for, why one did not go through, whom the share sheet offers; `Shared/StateStyle.swift` the
+  states' glyphs, colours and words everywhere.
 - `Notifications.swift`: categories and actions, the APNs token to the relay, what a tap does.
 - `Model/LockGate.swift`, `Model/LockPolicy.swift`: the app lock (the gate and its cover
   window; the decisions, pure); `Shared/Privacy.swift`: the hide-details flag the Live
   Activity and the card read.
-- `Views/`: the instance list, the agent screen with its key bar, the attachment and
+- `Views/`: the instance list (beside the agent on an iPad), the agent screen with its key bar, the attachment and
   microphone buttons, settings.
 - `Voice/`: the recogniser (`Voice.swift`, both engines and the microphone), the vocabulary
   and the clean-up.
 - `FlokShare/`: the share extension ("flok" in the share sheet: a screenshot, a photo, a
   PDF, text or a link to an agent, with the relay and token from the shared keychain group).
-- `FlokTests/`: decoding, URL normalisation, the action mapping, the image shrink, the
+- `FlokTests/`: what answers expect, drafts, presence, the client's frames, decoding, URL normalisation, the action mapping, the image shrink, the
   vocabulary and the clean-up's guard rails.

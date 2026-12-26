@@ -47,7 +47,7 @@ func TestJoiningAndTenants(t *testing.T) {
 	dir := t.TempDir()
 	JoinPoll = 300 * time.Millisecond
 	defer func() { JoinPoll = 20 * time.Second }()
-	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, AdminTokens: []string{"admin-tok"}, DataDir: dir, Logf: t.Logf, Version: "v9"})
+	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, AdminTokens: []string{"admin-tok"}, DataDir: dir, Logf: testLog(t), Version: "v9"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestJoiningAndTenants(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 
 	// --- a restart keeps the tenant, the names and the records ----------------------------------
-	s2, err := New(Config{InstanceTokens: []string{"inst-tok"}, DataDir: dir, Logf: t.Logf})
+	s2, err := New(Config{InstanceTokens: []string{"inst-tok"}, DataDir: dir, Logf: testLog(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestJoinLimitsAndStart(t *testing.T) {
 	if _, err := New(Config{DataDir: t.TempDir()}); err != ErrNothingLinks {
 		t.Fatalf("a relay nothing can link in to: %v", err)
 	}
-	s, err := New(Config{AdminTokens: []string{"a"}, PairTTL: 80 * time.Millisecond, Logf: t.Logf})
+	s, err := New(Config{AdminTokens: []string{"a"}, PairTTL: 80 * time.Millisecond, Logf: testLog(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestJoinWithTheRealClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, DataDir: t.TempDir(), Logf: t.Logf, LinkKey: &key})
+	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, DataDir: t.TempDir(), Logf: testLog(t), LinkKey: &key})
 	if err != nil {
 		t.Fatal(err)
 	}

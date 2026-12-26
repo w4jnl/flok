@@ -29,6 +29,9 @@ type Answer struct {
 	Files []File      `json:"files,omitempty"` // saved on the agent's machine, their paths typed after the text, in order
 	File  *File       `json:"file,omitempty"`  // one file, as the first app build sent it; Normalize folds it into Files
 	Form  *FormAnswer `json:"form,omitempty"`  // fills the question form the agent shows (agent.Form), on its own: no text, keys or files with it
+
+	Expect *Expect `json:"expect,omitempty"` // what the sender saw; refused when the agent moved on (Check)
+	Force  bool    `json:"force,omitempty"`  // type a text into a permission prompt all the same: the user was asked
 }
 
 // FormAnswer answers a question form (agent.Form): one Choice per question, in the form's
@@ -131,7 +134,7 @@ func Normalize(a Answer) (Answer, error) {
 		if err != nil {
 			return a, err
 		}
-		return Answer{Pane: a.Pane, Form: &f}, nil
+		return Answer{Pane: a.Pane, Form: &f, Expect: a.Expect, Force: a.Force}, nil
 	}
 	text := strings.ReplaceAll(strings.ReplaceAll(a.Text, "\r\n", "\n"), "\r", "\n")
 	if n := len([]rune(text)); n > MaxLongText {
@@ -145,7 +148,7 @@ func Normalize(a Answer) (Answer, error) {
 	if len(a.Keys) > MaxKeys {
 		return a, fmt.Errorf("%d keys, at most %d", len(a.Keys), MaxKeys)
 	}
-	out := Answer{Pane: a.Pane, Text: text}
+	out := Answer{Pane: a.Pane, Text: text, Expect: a.Expect, Force: a.Force}
 	for _, k := range a.Keys {
 		name, ok := keyByLower[strings.ToLower(strings.TrimSpace(k))]
 		if !ok {

@@ -33,6 +33,12 @@ Without Portainer, `docker compose --env-file stack.env up -d` does the same; wi
 `flok-relay serve -config relay.toml` behind any reverse proxy that passes WebSockets through
 (all of them do by default). Keep the relay on plain HTTP inside; TLS belongs to the proxy.
 
+Wrong codes are slowed per address (an IPv6 address counts as its /64), and behind a proxy the
+relay reads that address from `X-Real-IP`, else from the last entry of `X-Forwarded-For`. The proxy
+must set `X-Real-IP` itself and overwrite what a client sends, as Traefik does (nginx:
+`proxy_set_header X-Real-IP $remote_addr;`); passed through, anyone could pick an address per
+guess. For the same reason nothing but the proxy should reach the relay's port.
+
 ## Connect an instance
 
 The first flok, with the admin token, in that machine's `~/.config/flok/config.toml`:
@@ -115,12 +121,16 @@ prints it again) or one of the optional static `device_tokens`.
 
 ## What it accepts, and what it never does
 
-An answer is a line of at most 200 printable characters and up to 8 named keys from `Enter
-Escape Tab BTab Up Down Left Right Space BSpace Home End PageUp PageDown C-c`, typed into a
-pane that the instance's own view lists as an agent, in one `send-keys`. The relay never
-originates a command, never runs anything, and never sees your shell: an instance that is
-offline simply reports so. Every answer and seen mark is logged on the instance in
-`~/.local/state/flok/events.log` (what and where, never the text).
+An answer is a text of at most 8000 printable characters (one line of up to 200 is typed as keys,
+anything longer or with newlines is pasted as one bracketed paste), up to 8 named keys from `Enter
+Escape Tab BTab Up Down Left Right Space BSpace Home End PageUp PageDown C-c`, and up to 6 images
+or PDFs of 4 MB each, which the instance saves and types as their paths; or the choices for the
+question form an agent shows. It goes only into a pane that the instance's own view lists as an
+agent, and the instance refuses it when the prompt it was meant for is gone, or when a text and
+its Enter would land on a permission prompt. The relay never originates a command and never runs
+anything: an answer for an instance that is offline is refused, not kept for later. The relay logs
+every answer, over HTTP or the app's stream, with its outcome; the instance logs every answer and
+seen mark in `~/.local/state/flok/events.log` (what and where, never the text, both).
 
 ## Configuration reference
 

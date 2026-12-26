@@ -17,7 +17,7 @@ import (
 func TestFinishedLightsUpTheIsland(t *testing.T) {
 	push := &fakePush{}
 	s, err := New(Config{InstanceTokens: []string{"i"}, DeviceTokens: []string{"d"}, Push: push, LiveDelay: 10 * time.Millisecond,
-		SyncDelay: time.Hour, QuietEnd: time.Hour, Logf: t.Logf})
+		SyncDelay: time.Hour, QuietEnd: time.Hour, Logf: testLog(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

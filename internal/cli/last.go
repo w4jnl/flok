@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/w4jnl/flok/internal/config"
@@ -38,7 +39,9 @@ func runLast(cfg config.Config, args []string) int {
 		return 2
 	}
 	if _, f := snapshot.Load(config.StateDir(), time.Now()); f == snapshot.Fresh {
-		return report(state.New(config.StateDir()).WriteRequest(state.Request{Cmd: "last", Kind: kind}))
+		r := state.Request{Cmd: "last", Kind: kind}
+		r.Session, r.Window, r.Pane = clientPlace(cfg)
+		return report(state.New(config.StateDir()).WriteRequest(r))
 	}
 	if kind == "server" || kind == "agent" {
 		return report(errors.New("the sidebar is not running (flok up)"))
@@ -66,6 +69,21 @@ func runLast(cfg config.Config, args []string) int {
 	}
 	_, err = d.Inner.Run(lastFallback(kind, tty, sess)...)
 	return report(err)
+}
+
+// clientPlace is where the local inner client is right now. The sidebar polls once a second, so
+// right after a switch its history still ends in the place before: "back" from there would lead to
+// where the user already is. "" when it cannot be told, and the sidebar goes by its own.
+func clientPlace(cfg config.Config) (session, window, pane string) {
+	rt, err := launcher.ReadRuntime()
+	if err != nil || rt.InnerClientTTY == "" {
+		return "", "", ""
+	}
+	out, err := sidebarDeps(cfg).Inner.Run("display-message", "-p", "-t", rt.InnerClientTTY, "#{session_id} #{window_id} #{pane_id}")
+	if f := strings.Fields(string(out)); err == nil && len(f) == 3 {
+		return f[0], f[1], f[2]
+	}
+	return "", "", ""
 }
 
 // lastFallback is tmux's own version of `last <kind>` for the client on tty, whose session is

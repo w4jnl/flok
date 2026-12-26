@@ -1,10 +1,6 @@
 package relay
 
 import (
-	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -53,23 +49,10 @@ type deviceStore struct {
 
 func loadDevices(dir string) (*deviceStore, error) {
 	ds := &deviceStore{byTk: map[string]device{}}
-	if dir == "" {
-		return ds, nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-	ds.path = filepath.Join(dir, "devices.json")
-	data, err := os.ReadFile(ds.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return ds, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	var list []device
-	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, errors.New(ds.path + ": " + err.Error())
+	var err error
+	if ds.path, err = loadList(dir, "devices.json", &list); err != nil {
+		return nil, err
 	}
 	for _, d := range list {
 		if d.Tenant == "" {
@@ -149,8 +132,9 @@ func (ds *deviceStore) anyFor(phone string) bool {
 	return false
 }
 
-// removeByPhone drops every device a paired phone registered and returns them.
-func (ds *deviceStore) removeByPhone(phone string) []device {
+// removeByPhone drops every device a paired phone registered and returns them; a failed save
+// leaves them registered and says so.
+func (ds *deviceStore) removeByPhone(phone string) ([]device, error) {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	var gone []device
@@ -160,10 +144,16 @@ func (ds *deviceStore) removeByPhone(phone string) []device {
 			delete(ds.byTk, tok)
 		}
 	}
-	if len(gone) > 0 {
-		_ = ds.saveLocked()
+	if len(gone) == 0 {
+		return nil, nil
 	}
-	return gone
+	if err := ds.saveLocked(); err != nil {
+		for _, d := range gone {
+			ds.byTk[d.Token] = d
+		}
+		return nil, err
+	}
+	return gone, nil
 }
 
 // setPrefs replaces a device's settings; false when the token is not registered.
@@ -224,33 +214,28 @@ func (ds *deviceStore) update(tok string, change func(*device)) (bool, error) {
 	return true, nil
 }
 
-func (ds *deviceStore) remove(tok string) bool {
+// remove drops a device; false when it is not registered. A failed save leaves it registered and
+// says so.
+func (ds *deviceStore) remove(tok string) (device, bool, error) {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
-	if _, ok := ds.byTk[tok]; !ok {
-		return false
+	d, ok := ds.byTk[tok]
+	if !ok {
+		return device{}, false, nil
 	}
 	delete(ds.byTk, tok)
-	_ = ds.saveLocked()
-	return true
+	if err := ds.saveLocked(); err != nil {
+		ds.byTk[tok] = d
+		return d, true, err
+	}
+	return d, true, nil
 }
 
 func (ds *deviceStore) saveLocked() error {
-	if ds.path == "" {
-		return nil
-	}
 	list := make([]device, 0, len(ds.byTk))
 	for _, d := range ds.byTk {
 		list = append(list, d)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Added.Before(list[j].Added) })
-	data, err := json.MarshalIndent(list, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := ds.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, ds.path)
+	return saveList(ds.path, list)
 }

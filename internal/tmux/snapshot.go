@@ -32,11 +32,13 @@ type ClientInfo struct {
 	Activity                    int64
 	Width, Height               int
 	TermName                    string
+	Own                         string // the tty in the option TakeSnapshotFor was asked for, the same on every client
 }
 
 type Snapshot struct {
 	Request   string // value of the @flok-request user option, "" when unset
 	ServerPID int    // the tmux server's pid: a change means the server was restarted (bindings are gone)
+	Started   int64  // when that server started (unix seconds); 0 from a tmux that does not say
 	Sessions  []Session
 	Panes     []Pane
 	Clients   []ClientInfo
@@ -45,7 +47,7 @@ type Snapshot struct {
 
 var (
 	sessionFmt = "S" + sep + strings.Join([]string{"#{session_id}", "#{session_name}", "#{session_path}",
-		"#{session_attached}", "#{session_windows}", "#{session_activity}", "#{session_created}", "#{pid}"}, sep)
+		"#{session_attached}", "#{session_windows}", "#{session_activity}", "#{session_created}", "#{pid}", "#{start_time}"}, sep)
 	paneFmt = "P" + sep + strings.Join([]string{"#{pane_id}", "#{session_id}", "#{session_name}", "#{window_id}",
 		"#{window_index}", "#{pane_index}", "#{window_active}", "#{pane_active}", "#{pane_current_command}",
 		"#{pane_current_path}", "#{pane_tty}", "#{pane_pid}", "#{pane_dead}", "#{pane_pb_state}", "#{pane_pb_progress}", "#{pane_in_mode}", "#{pane_title}"}, sep)
@@ -59,11 +61,30 @@ func TakeSnapshot(c Client) (Snapshot, error) {
 	return s, err
 }
 
+// ClientOptionPrefix starts the name of the user option in which a flok's work pane on a host
+// leaves the tty of its tmux client (remote.ClientOption).
+const ClientOptionPrefix = "@flok-client-"
+
+// ValidClientOption checks an option name before it goes into a tmux format, where a stray
+// `#(…)` would run a command: the prefix and hex digits, nothing else.
+func ValidClientOption(name string) bool {
+	id, ok := strings.CutPrefix(name, ClientOptionPrefix)
+	return ok && id != "" && len(id) <= 16 && strings.Trim(id, "0123456789abcdef") == ""
+}
+
 // TakeSnapshotRaw also returns tmux's raw output, a cheap fingerprint for "nothing changed".
 // Output from a tmux that vis(3)-escapes its list-* output (3.4+) is decoded first; the
 // client says so through Features (see Decode).
-func TakeSnapshotRaw(c Client) (Snapshot, string, error) {
-	out, err := c.Run("list-sessions", "-F", sessionFmt, ";", "list-panes", "-a", "-F", paneFmt, ";", "list-clients", "-F", clientFmt,
+func TakeSnapshotRaw(c Client) (Snapshot, string, error) { return TakeSnapshotFor(c, "") }
+
+// TakeSnapshotFor is TakeSnapshotRaw with the value of a client option (ClientOptionPrefix) on
+// every client, in the same tmux call; "" asks for none.
+func TakeSnapshotFor(c Client, clientOption string) (Snapshot, string, error) {
+	clients := clientFmt
+	if ValidClientOption(clientOption) {
+		clients += sep + "#{" + clientOption + "}"
+	}
+	out, err := c.Run("list-sessions", "-F", sessionFmt, ";", "list-panes", "-a", "-F", paneFmt, ";", "list-clients", "-F", clients,
 		";", "show-options", "-gqv", RequestOption)
 	if err != nil {
 		return Snapshot{}, "", err
@@ -147,6 +168,9 @@ func ParseSnapshot(out string) Snapshot {
 				Windows: atoi(f[5]), Activity: atoi64(f[6]), Created: atoi64(f[7])})
 			if len(f) > 8 && s.ServerPID == 0 {
 				s.ServerPID = atoi(f[8])
+				if len(f) > 9 {
+					s.Started = atoi64(f[9])
+				}
 			}
 		case "P":
 			if len(f) < 18 {
@@ -160,11 +184,36 @@ func ParseSnapshot(out string) Snapshot {
 			if len(f) < 8 {
 				continue
 			}
-			s.Clients = append(s.Clients, ClientInfo{TTY: f[1], SessionID: f[2], SessionName: f[3],
-				Activity: atoi64(f[4]), Width: atoi(f[5]), Height: atoi(f[6]), TermName: f[7]})
+			cl := ClientInfo{TTY: f[1], SessionID: f[2], SessionName: f[3],
+				Activity: atoi64(f[4]), Width: atoi(f[5]), Height: atoi(f[6]), TermName: f[7]}
+			if len(f) > 8 {
+				cl.Own = f[8]
+			}
+			s.Clients = append(s.Clients, cl)
 		}
 	}
 	return s
+}
+
+// ServerID names the tmux server the snapshot came from: pane ids are only unique within one
+// server's life, so anything kept by pane id across restarts is tied to it. The start time is
+// part of it because pids come round again. "" when the server did not say.
+func (s Snapshot) ServerID() string {
+	if s.ServerPID == 0 {
+		return ""
+	}
+	return strconv.Itoa(s.ServerPID) + "." + strconv.FormatInt(s.Started, 10)
+}
+
+// OwnClient is the attached client whose tty the asked-for client option names, "" when the
+// option is unset or its client is gone.
+func (s Snapshot) OwnClient() string {
+	for _, c := range s.Clients {
+		if c.Own != "" && c.TTY == c.Own {
+			return c.TTY
+		}
+	}
+	return ""
 }
 
 // ActivePane returns the active pane of the active window of a session.

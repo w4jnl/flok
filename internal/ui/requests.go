@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/w4jnl/flok/internal/merge"
 	"github.com/w4jnl/flok/internal/remote"
 	"github.com/w4jnl/flok/internal/state"
 )
@@ -45,7 +46,7 @@ func (m *Model) runRequest(r state.Request) tea.Cmd {
 					return m.gotoCmd(r.Host, r.Session, "", "", false)
 				}
 			}
-			m.errText = "goto: no session " + r.Session + " on " + hostLabel(r.Host)
+			m.fail("goto: no session " + r.Session + " on " + hostLabel(r.Host))
 			return nil
 		}
 		for _, a := range m.fed.Agents {
@@ -53,14 +54,17 @@ func (m *Model) runRequest(r state.Request) tea.Cmd {
 				return m.gotoCmd(a.Host, a.SessionID, a.WindowID, a.PaneID, false)
 			}
 		}
-		m.errText = "goto: no agent in pane " + r.Pane + " on " + hostLabel(r.Host)
+		m.fail("goto: no agent in pane " + r.Pane + " on " + hostLabel(r.Host))
 	case "front":
 		if _, ok := m.hostSet.Get(r.Host); !ok && r.Host != "" {
-			m.errText = "no host " + r.Host
+			m.fail("no host " + r.Host)
 			return nil
 		}
-		return m.frontCmd(r.Host)
+		return m.frontCmd(r.Host, false)
 	case "last": // `flok last session|window|pane|server`: back along the focus history
+		if m.front == "" && r.Pane != "" { // the key knows where the client is; the last poll may not yet
+			m.note(merge.Focus{Found: true, SessionID: r.Session, WindowID: r.Window, PaneID: r.Pane})
+		}
 		return m.lastCmd(r.Kind)
 	case "phone", "link", "tenant": // `flok phone`, `flok link approve|list|forget`, `flok tenant`: asked of the relay over the link
 		return m.relayRequest(r)
@@ -68,7 +72,7 @@ func (m *Model) runRequest(r state.Request) tea.Cmd {
 		return m.relink()
 	case "reconnect": // `flok host reconnect`, or `flok host install` after an upgrade in place
 		if _, ok := m.hostSet.Get(r.Host); !ok || r.Host == "" {
-			m.errText = "no host " + r.Host
+			m.fail("no host " + r.Host)
 			return nil
 		}
 		if m.remote == nil {
@@ -86,15 +90,17 @@ func (m *Model) runRequest(r state.Request) tea.Cmd {
 	return nil
 }
 
-// frontCmd brings a server's work pane next to the sidebar and the keyboard to it.
-func (m Model) frontCmd(host string) tea.Cmd {
+// frontCmd brings a server's work pane next to the sidebar and, unless keepFocus, the keyboard
+// to it. A host that is switched off has no work pane, and gets none by being picked.
+func (m Model) frontCmd(host string, keepFocus bool) tea.Cmd {
+	if h, ok := m.hostSet.Get(host); ok && host != "" && !h.Enabled {
+		return func() tea.Msg { return switchedMsg{errors.New(host + " is off · c on its row connects it")} }
+	}
 	outer := m.d.Outer
 	return m.swapCmd(host, func(pane string) error {
-		if outer != nil && pane != "" {
+		if !keepFocus && outer != nil && pane != "" {
 			_, _ = outer.Run("select-pane", "-t", pane)
 		}
 		return nil
 	})
 }
-
-var errNoSidebar = errors.New("the sidebar is not running (flok up)")
