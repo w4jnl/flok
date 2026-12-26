@@ -32,13 +32,15 @@ struct ConnectionStripView: View {
             .font(.footnote)
             .foregroundStyle(Palette.orange)
             .padding(.horizontal, 14).padding(.vertical, strip.pair ? 4 : 8)
-            .background(Palette.orange.opacity(0.12))
+            .background(Palette.orange.opacity(0.12), ignoresSafeAreaEdges: [])
+            .background(Color(UIColor.systemBackground), ignoresSafeAreaEdges: []) // the list scrolls under it
             .accessibilityElement(children: strip.pair ? .contain : .combine)
         }
     }
 }
 
-/// "Wants to run Bash", the command, and the two answers. The buttons wait half a second after a
+/// The command a permission is asked for, and the two answers; the header above it says "wants to
+/// run Bash". The buttons wait half a second after a
 /// prompt appears: one that takes another's place under a finger must not get its tap.
 struct PermissionBanner: View {
     let prompt: PermissionPrompt
@@ -47,18 +49,18 @@ struct PermissionBanner: View {
     let compact: Bool
     /// Sends the keys for this very prompt; true when they were typed.
     let answer: @MainActor (_ keys: [String]) async -> Bool
+    @Environment(\.dynamicTypeSize) private var type
     @State private var settled = false
     @State private var sending = false
     @State private var answered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(prompt.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.orange)
-                .accessibilityAddTraits(.isHeader)
             if let detail = prompt.detail {
                 Text(detail)
                     .font(.system(.callout, design: .monospaced))
                     .lineLimit(compact ? 1 : 4)
+                    .fixedSize(horizontal: false, vertical: true) // what is approved is read whole; the screen gives way
                     .textSelection(.enabled)
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -95,7 +97,10 @@ struct PermissionBanner: View {
                 answered = false
             }
         } label: {
-            Label(title, systemImage: symbol).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
+            Group {
+                if type.isAccessibilitySize { Text(title) } else { Label(title, systemImage: symbol) }
+            }
+            .fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
         }
         .disabled(!reachable || !settled || sending)
         .accessibilityHint(prompt.detail.map { "\(prompt.title): \($0)" } ?? prompt.title)

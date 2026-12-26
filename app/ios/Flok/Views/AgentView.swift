@@ -53,7 +53,7 @@ struct AgentView: View {
 
     private var found: (InstanceState, Agent)? { relay.agent(target) }
     private var seen: AnswerExpect? { found.map { AnswerExpect($0.1) } }
-    private var name: String { found?.1.name ?? relay.names[target] ?? target.pane }
+    private var name: String { found?.1.name ?? relay.names[target] ?? "Agent" }
     private var draft: Draft { relay.drafts[target] }
     private var isLive: Bool { found.map { relay.isLive($0.0, $0.1) } ?? false }
     /// Landscape on a phone: little height, so the chrome shrinks to two thin strips.
@@ -99,6 +99,20 @@ struct AgentView: View {
                 }
                 Divider()
                 bottom(seen)
+                    .confirmationDialog(askTitle, isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), titleVisibility: .visible, presenting: ask) { q in
+                        switch q.what {
+                        case .interrupt: Button("Interrupt", role: .destructive) { Task { await send(keys: ["C-c"], seen: q.seen) } }
+                        case .escape: Button("Send Esc", role: .destructive) { Task { await send(keys: ["Escape"], seen: q.seen) } }
+                        case .send(let check):
+                            Button("Send anyway", role: .destructive) {
+                                var force = false
+                                if case .permission = check { force = true }
+                                Task { await deliver(seen: q.seen, force: force) }
+                            }
+                        }
+                    } message: { q in
+                        if case .send(let check) = q.what, !check.detail.isEmpty { Text(check.detail) }
+                    }
             } else {
                 GoneView(presence: presence, draft: draft.text, onBack: onBack)
             }
@@ -111,20 +125,6 @@ struct AgentView: View {
                 ToolbarItem(placement: .topBarTrailing) { textMenu }
                 ToolbarItem(placement: .topBarTrailing) { actionMenu(seen) }
             }
-        }
-        .confirmationDialog(askTitle, isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), titleVisibility: .visible, presenting: ask) { q in
-            switch q.what {
-            case .interrupt: Button("Interrupt", role: .destructive) { Task { await send(keys: ["C-c"], seen: q.seen) } }
-            case .escape: Button("Send Esc", role: .destructive) { Task { await send(keys: ["Escape"], seen: q.seen) } }
-            case .send(let check):
-                Button("Send anyway", role: .destructive) {
-                    var force = false
-                    if case .permission = check { force = true }
-                    Task { await deliver(seen: q.seen, force: force) }
-                }
-            }
-        } message: { q in
-            if case .send(let check) = q.what, !check.detail.isEmpty { Text(check.detail) }
         }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: max(1, AttachedFile.maxCount - draft.files.count), matching: .images)
         .onChange(of: photoItems) { _, items in
@@ -179,11 +179,6 @@ struct AgentView: View {
             }
         }
         .onChange(of: voice.live) { _, live in if voice.listening { write(voiceBase + live) } } // the words as they come
-        .onChange(of: draft.text) { old, new in
-            guard typing, let text = Composer.returned(old: old, new: new) else { return }
-            write(text)
-            trySend(seen)
-        }
     }
 
     // MARK: the bottom: keys, reply, what went wrong
@@ -244,7 +239,7 @@ struct AgentView: View {
     }
 
     private func field(_ seen: AnswerExpect?) -> some View {
-        TextField(placeholder, text: Binding(get: { draft.text }, set: { write($0) }), axis: .vertical)
+        TextField(placeholder, text: Binding(get: { draft.text }, set: { typed($0, seen) }), axis: .vertical)
             .lineLimit(1...5)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
@@ -615,6 +610,18 @@ struct AgentView: View {
     // MARK: sending
 
     private func write(_ text: String) { relay.drafts[target].write(text, seeing: seen) }
+
+    /// An edit in the field, judged one by one: a view's onChange sees two fast ones as one. The
+    /// new line is taken in and out again, so the field follows.
+    private func typed(_ new: String, _ seen: AnswerExpect?) {
+        let sendable = typing ? Composer.returned(old: draft.text, new: new) : nil
+        write(new)
+        guard let sendable else { return }
+        Task {
+            write(sendable)
+            trySend(seen)
+        }
+    }
 
     /// A key of the bar. Esc into an agent that works stops it, so that one asks first.
     private func press(_ key: KeyBar.Key, seen: AnswerExpect?) {

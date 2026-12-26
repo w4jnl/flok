@@ -17,7 +17,7 @@ enum StateStyle {
 
     /// An agent that failed is done with a ✗, as its push says it.
     static func glyph(_ s: AgentState, failed: Bool) -> String { failed ? "✗" : glyph(s) }
-    static func color(_ a: Agent) -> Color { a.failed ? Palette.orange : color(a.state) }
+    static func color(_ a: Agent) -> Color { a.stale == true ? .secondary : a.failed ? Palette.orange : color(a.state) }
 
     static func color(_ s: AgentState) -> Color {
         switch s {
