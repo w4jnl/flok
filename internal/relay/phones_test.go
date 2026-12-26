@@ -397,7 +397,7 @@ func TestPairCodeWords(t *testing.T) {
 			t.Fatalf("code %q", c)
 		}
 	}
-	if newCode() == newCode() {
+	if a, b := newCode(), newCode(); a == b {
 		t.Fatal("codes repeat")
 	}
 	long := strings.Repeat("é", 70)

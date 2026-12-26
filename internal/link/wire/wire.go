@@ -6,10 +6,10 @@
 package wire
 
 import (
-	"github.com/w4jnl/flok/internal/feed"
 	"time"
 
 	"github.com/w4jnl/flok/internal/answer"
+	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/snapshot"
 )
 
@@ -61,6 +61,9 @@ type Frame struct {
 	Phone    *Phone             `json:"phone,omitempty"`  // phone: a pairing request and its reply
 	Enroll   *Enroll            `json:"enroll,omitempty"` // enroll: a request about a joining flok and its reply
 	Tenant   *Tenant            `json:"tenant,omitempty"` // tenant: an admin's request and its reply
+	// Unconfirmed, on an ack to the app besides its Error: the answer went out and may have been
+	// typed, the instance never said. Without it the Error is a refusal.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
 	// Instances is the relay's view of every instance (TypeInstances), Inst one of them
 	// (TypeInstance); TenantInfo names the tenant they belong to (TypeInstances).
 	Instances  []Instance  `json:"instances,omitempty"`

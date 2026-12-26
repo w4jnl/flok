@@ -3,6 +3,7 @@ package relay
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -75,6 +76,17 @@ func (l *ipLimiter) succeeded(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.by, ip)
+}
+
+// rateKey is what an address is limited by: itself, or its /64 for IPv6, since one machine has
+// that whole network to pick addresses from.
+func rateKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Unmap().Is4() {
+		return ip
+	}
+	p, _ := a.WithZone("").Prefix(64)
+	return p.String()
 }
 
 // clientIP is the address a request came from: what the relay's own reverse proxy says

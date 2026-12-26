@@ -16,8 +16,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/w4jnl/flok/internal/feed"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,6 +28,7 @@ import (
 
 	"github.com/w4jnl/flok/internal/agent"
 	"github.com/w4jnl/flok/internal/answer"
+	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/link"
 	"github.com/w4jnl/flok/internal/link/tunnel"
 	"github.com/w4jnl/flok/internal/link/wire"
@@ -84,14 +85,13 @@ type Server struct {
 	pairLimit *ipLimiter          // wrong pairing codes and join requests, per address
 	codeLimit *ipLimiter          // wrong join codes, per approver
 	started   time.Time
-	closed    bool
 
 	// Live Activities (live.go), by token, so one map serves every tenant
-	liveSent    map[string]string       // activity token → the content last sent
-	liveWaiting map[string]int          // activity token → its waiting count last sent (a rise is urgent)
-	liveStarted map[string]time.Time    // device token → a start push the phone has not answered yet
-	liveEnding  map[string]liveEnd      // activity token → its end on its way (resent until the phone reports it gone)
-	liveAlert   map[string]pendingAlert // device token → a finished agent's push for its overview's next update
+	liveSent    map[string]string         // activity token → the content last sent
+	liveWaiting map[string]int            // activity token → its waiting count last sent (a rise is urgent)
+	liveStarted map[string]time.Time      // device token → a start push the phone has not answered yet
+	liveEnding  map[string]liveEnd        // activity token → its end on its way (resent until the phone reports it gone)
+	liveAlert   map[string][]pendingAlert // device token → finished agents' pushes for its overview's next update
 }
 
 // tenant is the live side of one tenant: its instances, their pairing codes, and the timers of
@@ -102,6 +102,7 @@ type tenant struct {
 	instances map[string]*instance   // by name
 	codes     map[string]pairCode    // instance → its live pairing code
 	syncDue   *time.Timer            // a sync push is on its way
+	fresh     bool                   // made by an approval nobody accepted yet: it goes when that join does
 
 	liveDue        *time.Timer // a round of activity pushes is on its way
 	liveWasActive  bool        // something worked or waited in the last round
@@ -134,8 +135,42 @@ type instance struct {
 	feeds   map[string]*feed.Feed  // pane → its feed so far (a Reset for the next app that looks), while someone looks at it
 	waiting map[string]bool        // pane refs that wait on the user (unseen or blocked), as of the last snapshot
 	out     chan wire.Frame
-	pending map[string]chan string // answer / seen id → outcome ("" = ok)
+	pending map[string]chan outcome // answer / seen id → how it went
 	nextID  uint64
+	stalled bool // the current link's queue ran over: its connection is being closed
+}
+
+// outcome is how a request to an instance ended: its ack's error ("" = done), or lost when the
+// link went before the ack, so nobody knows whether it was carried out.
+type outcome struct {
+	errText string
+	lost    bool
+}
+
+// send queues a frame for the instance's current link. A full queue is a link that does not keep
+// up: a frame dropped in silence would be missing for good (a feed's line, a subscription), so
+// the link is closed instead and the reconnect starts from scratch. False when it was not
+// queued. The caller holds s.mu.
+func (in *instance) send(f wire.Frame) bool {
+	select {
+	case in.out <- f:
+		return true
+	default:
+	}
+	if !in.stalled && in.conn != nil {
+		in.stalled = true
+		go in.conn.CloseNow()
+	}
+	return false
+}
+
+// losePendingLocked ends the waits of whoever sent a request over a link that is gone. The caller
+// holds s.mu.
+func (in *instance) losePendingLocked() {
+	for id, ch := range in.pending {
+		ch <- outcome{lost: true}
+		delete(in.pending, id)
+	}
 }
 
 type app struct {
@@ -144,7 +179,14 @@ type app struct {
 	subs   map[[2]string]bool // {instance, pane}
 	conn   frameConn          // its stream, for a close with a reason; nil for one look (GET /api/screen)
 	phone  string             // the paired phone it signed in as; "" = a static device token
+	stall  sync.Once          // its queue ran over: its stream is closed, once
 }
+
+// maxSubs bounds the panes one app looks at (it shows one or two at a time).
+const maxSubs = 32
+
+// maxPaneRef bounds a pane ref: a host's name and a pane id.
+const maxPaneRef = 64
 
 // label names an instance in the log: its name, with its tenant's when that is not the relay's
 // own.
@@ -208,11 +250,50 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, tenants: map[string]*tenant{}, apps: map[*app]struct{}{}, devices: ds, phones: ps, tstore: ts, istore: is, started: time.Now(),
 		pending: map[string]*joining{}, pairLimit: newIPLimiter(5, 30*time.Second, 15*time.Minute), codeLimit: newIPLimiter(5, 30*time.Second, 15*time.Minute),
-		liveSent: map[string]string{}, liveWaiting: map[string]int{}, liveStarted: map[string]time.Time{}, liveAlert: map[string]pendingAlert{}, liveEnding: map[string]liveEnd{}}
+		liveSent: map[string]string{}, liveWaiting: map[string]int{}, liveStarted: map[string]time.Time{}, liveAlert: map[string][]pendingAlert{}, liveEnding: map[string]liveEnd{}}
 	for _, t := range ts.list() { // every tenant is live from the start, so its lists and badge exist before a member links
 		s.tenantLocked(t.ID)
 	}
+	s.seedInstances()
 	return s, nil
+}
+
+// seedInstances puts every flok that joined by code into its tenant, offline, so the name rules
+// (one flok per name, another key refused) and the phone's list are the same after a restart as
+// before it. An older relay could keep an old key beside the one that replaced it: the flok that
+// joined last has the name, the others go.
+func (s *Server) seedInstances() {
+	newest, extra := map[[2]string]instanceRec{}, map[[2]string]bool{}
+	for _, r := range s.istore.list("") { // in the order they joined
+		key := [2]string{r.Tenant, r.Name}
+		if _, ok := newest[key]; ok {
+			extra[key] = true
+		}
+		newest[key] = r
+	}
+	for key, r := range newest {
+		if extra[key] {
+			if err := s.istore.put(r); err != nil {
+				s.cfg.Logf("instance %s: an older key of that name is still in the file: %v", r.Name, err)
+			} else {
+				s.cfg.Logf("instance %s: an older key of that name removed, it was replaced by the join of %s", r.Name, r.Joined.Local().Format("2006-01-02"))
+			}
+		}
+		if t := s.tenantLocked(r.Tenant); t != nil {
+			s.seedLocked(t, r)
+		}
+	}
+}
+
+// seedLocked makes a joined flok's instance before its link: offline since it was last seen. The
+// caller holds s.mu (or is New).
+func (s *Server) seedLocked(t *tenant, r instanceRec) *instance {
+	in := &instance{tenant: t, rec: &r, name: r.Name, since: r.LastSeen, subs: map[string]int{}}
+	if in.since.IsZero() {
+		in.since = r.Joined
+	}
+	t.instances[r.Name] = in
+	return in
 }
 
 // tenantLocked is a tenant's live side, made on first use for an id the store knows (the
@@ -257,13 +338,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/devices/{token}/activity", s.withDevice(s.handleDeviceActivity))
 	mux.HandleFunc("GET /api/screen", s.withDevice(s.handleScreen))
 	return mux
-}
-
-// Close drops every connection.
-func (s *Server) Close() {
-	s.mu.Lock()
-	s.closed = true
-	s.mu.Unlock()
 }
 
 func bearer(r *http.Request) string {
@@ -329,9 +403,6 @@ func callerOf(r *http.Request) apiCaller {
 	who, _ := r.Context().Value(callerKey{}).(apiCaller)
 	return who
 }
-
-// phoneOf is the paired phone a request signed in as; "" for a static device token.
-func phoneOf(r *http.Request) string { return callerOf(r).phone }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -492,8 +563,8 @@ func (s *Server) serveLink(ctx context.Context, conn frameConn, remote, how stri
 		conn.Close(websocket.StatusPolicyViolation, why)
 		return
 	}
-	if replaced != nil { // the same name again: the earlier link is stale (a drop the relay had not noticed yet)
-		replaced.Close(websocket.StatusGoingAway, "replaced by a newer link from "+in.name)
+	for _, old := range replaced { // the same name again: the earlier link is stale (a drop the relay had not noticed yet)
+		go old.Close(websocket.StatusGoingAway, "replaced by a newer link from "+in.name) // a dead one takes seconds to shake hands
 	}
 	wctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -513,7 +584,7 @@ func (s *Server) serveLink(ctx context.Context, conn frameConn, remote, how stri
 			return
 		}
 		var f wire.Frame
-		if json.Unmarshal(data, &f) != nil {
+		if json.Unmarshal(data, &f) != nil || !s.current(in, gen) { // a link replaced or forgotten has no say while it closes
 			continue
 		}
 		switch f.Type {
@@ -559,6 +630,13 @@ func (s *Server) serveLink(ctx context.Context, conn frameConn, remote, how stri
 	}
 }
 
+// current reports whether a link is still its instance's.
+func (s *Server) current(in *instance, gen uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return in.gen == gen
+}
+
 // writer drains an instance's or an app's outgoing queue onto its connection; a queue that
 // stays full (a stalled consumer) ends the connection.
 func (s *Server) writer(ctx context.Context, conn frameConn, out <-chan wire.Frame, gen uint64, in *instance) {
@@ -589,12 +667,17 @@ func (s *Server) writer(ctx context.Context, conn frameConn, out <-chan wire.Fra
 // another key, or a token from the config, presenting it is refused with the reason. An
 // instance's name and tenant never change once made (label reads them without the lock): a
 // flok that comes back under a new name is a new instance, the old one goes.
-func (s *Server) register(who linkIdentity, h wire.Hello, conn frameConn, from string) (in *instance, gen uint64, out chan wire.Frame, replaced frameConn, why string) {
+func (s *Server) register(who linkIdentity, h wire.Hello, conn frameConn, from string) (in *instance, gen uint64, out chan wire.Frame, replaced []frameConn, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.tenantLocked(who.tenant)
 	if t == nil {
 		return nil, 0, nil, nil, "this flok's tenant is gone from the relay: flok link join joins another"
+	}
+	if who.rec != nil { // the key may have been forgotten since the link signed in with it
+		if _, ok := s.istore.get(who.rec.ID); !ok {
+			return nil, 0, nil, nil, linkRefused
+		}
 	}
 	in = t.instances[h.Name]
 	switch {
@@ -606,15 +689,9 @@ func (s *Server) register(who linkIdentity, h wire.Hello, conn frameConn, from s
 	if who.rec != nil { // the record may sit under an older name ([link] name changed): that instance goes
 		for name, other := range t.instances {
 			if other.rec != nil && other.rec.ID == who.rec.ID && name != h.Name {
-				if other.online { // one link per key
-					replaced = other.conn
+				if conn := s.dropInstanceLocked(other); conn != nil { // one link per key
+					replaced = append(replaced, conn)
 				}
-				for id, ch := range other.pending {
-					ch <- "the instance reconnected under another name"
-					delete(other.pending, id)
-				}
-				delete(t.instances, name)
-				s.fanout(t, wire.Frame{Type: wire.TypeInstance, Instance: name, Inst: &wire.Instance{Name: name, Since: time.Now(), Gone: true}})
 				break
 			}
 		}
@@ -636,19 +713,16 @@ func (s *Server) register(who linkIdentity, h wire.Hello, conn frameConn, from s
 	}
 	s.cfg.Logf("instance %s online (flok %s on %s, %s%s)", in.label(), h.Version, h.Hostname, from, as)
 	if in.online {
-		replaced = in.conn
+		replaced = append(replaced, in.conn)
 	}
 	in.gen++
 	in.conn = conn
 	h.Features = knownFeatures(h.Features) // never promise the app what this relay cannot forward
 	in.hello, in.online, in.since = h, true, time.Now()
-	in.bye, in.off = false, false
-	in.out = make(chan wire.Frame, 256)
-	for id, ch := range in.pending { // whoever waited on the previous connection
-		ch <- "the instance reconnected"
-		delete(in.pending, id)
-	}
-	in.pending = map[string]chan string{}
+	in.bye, in.off, in.stalled = false, false, false
+	in.out = make(chan wire.Frame, 256+len(in.subs)) // room for the subscriptions below: nobody reads yet, and this holds the lock
+	in.losePendingLocked()                           // whoever waited on the previous connection
+	in.pending = map[string]chan outcome{}
 	for pane, n := range in.subs { // the phone is still looking: subscribe again on the new link
 		if n > 0 {
 			in.out <- wire.Frame{Type: wire.TypeSubscribe, Pane: pane, On: true}
@@ -657,6 +731,37 @@ func (s *Server) register(who linkIdentity, h wire.Hello, conn frameConn, from s
 	s.liveSoonLocked(t) // its agents join the overview
 	s.fanout(t, wire.Frame{Type: wire.TypeInstance, Instance: in.name, Inst: s.view(in)})
 	return in, in.gen, in.out, replaced, ""
+}
+
+// dropInstanceLocked takes an instance out of its tenant: what its link still says is void, the
+// answers under way are unconfirmed, the apps drop it and look at none of its panes any more
+// (they would count against, or miss, the next flok of that name). Its connection is returned
+// for closing when it was online. The caller holds s.mu.
+func (s *Server) dropInstanceLocked(in *instance) frameConn {
+	t := in.tenant
+	var conn frameConn
+	if in.online {
+		conn = in.conn
+	}
+	in.gen++
+	in.online, in.conn = false, nil
+	in.losePendingLocked()
+	delete(t.instances, in.name)
+	delete(t.codes, in.name)
+	for a := range s.apps {
+		if a.tenant != t {
+			continue
+		}
+		for key := range a.subs {
+			if key[0] == in.name {
+				delete(a.subs, key)
+			}
+		}
+	}
+	s.fanout(t, wire.Frame{Type: wire.TypeInstance, Instance: in.name, Inst: &wire.Instance{Name: in.name, Since: time.Now(), Gone: true}})
+	s.liveSoonLocked(t)
+	s.syncSoonLocked(t)
+	return conn
 }
 
 // offline marks an instance gone when the connection that ends is still its current one; off
@@ -669,10 +774,7 @@ func (s *Server) offline(in *instance, gen uint64) (gone, off bool) {
 		return false, false
 	}
 	in.online, in.since, in.conn, in.off = false, time.Now(), nil, in.bye
-	for id, ch := range in.pending {
-		ch <- "the instance went offline"
-		delete(in.pending, id)
-	}
+	in.losePendingLocked()
 	if in.off && len(in.waiting) > 0 {
 		in.waiting = nil
 		s.syncSoonLocked(in.tenant)
@@ -683,8 +785,12 @@ func (s *Server) offline(in *instance, gen uint64) (gone, off bool) {
 }
 
 func (s *Server) view(in *instance) *wire.Instance {
-	return &wire.Instance{Name: in.name, Online: in.online, Off: in.off, Since: in.since, Version: in.hello.Version, Hostname: in.hello.Hostname,
+	v := &wire.Instance{Name: in.name, Online: in.online, Off: in.off, Since: in.since, Version: in.hello.Version, Hostname: in.hello.Hostname,
 		Features: in.hello.Features, Snap: in.snap}
+	if in.hello.Name == "" && in.rec != nil { // not linked since the relay started: what its record says
+		v.Version, v.Hostname = in.rec.Version, in.rec.Hostname
+	}
+	return v
 }
 
 // info is an instance as flok link list shows it; the caller holds s.mu.
@@ -701,7 +807,7 @@ func (in *instance) info() wire.InstanceInfo {
 	}
 	if in.online {
 		i.LastSeen = time.Now()
-	} else if i.LastSeen.IsZero() {
+	} else if i.LastSeen.IsZero() && in.hello.Name != "" { // one that never linked was never seen
 		i.LastSeen = in.since
 	}
 	return i
@@ -709,17 +815,18 @@ func (in *instance) info() wire.InstanceInfo {
 
 // tooOldFor says why an instance's flok cannot take an answer as it is (a long text, a file),
 // from the features its hello advertised; "" when it can, or for an instance the relay does
-// not know (request says so).
+// not know or that is offline (request says so).
 func (s *Server) tooOldFor(t *tenant, instance string, a answer.Answer) string {
 	s.mu.Lock()
 	in := t.instances[instance]
 	var version string
 	var features []string
-	if in != nil {
+	online := in != nil && in.online
+	if online {
 		version, features = in.hello.Version, in.hello.Features
 	}
 	s.mu.Unlock()
-	if in == nil {
+	if !online {
 		return ""
 	}
 	who := "flok " + version + " on " + instance
@@ -734,7 +841,6 @@ func (s *Server) tooOldFor(t *tenant, instance string, a answer.Answer) string {
 	return ""
 }
 
-// hasFeature reports whether a hello's features name one.
 // knownFeatures keeps the features of an instance's hello this relay knows (wire.InstanceFeatures
 // of its own build). A newer flok behind an older relay then shows the app what works through
 // it: the feed of an instance advertised through a relay that drops feed frames left the app
@@ -749,6 +855,7 @@ func knownFeatures(features []string) []string {
 	return out
 }
 
+// hasFeature reports whether a hello's features name one.
 func hasFeature(features []string, want string) bool {
 	for _, f := range features {
 		if f == want {
@@ -845,12 +952,12 @@ func (s *Server) sync(t *tenant) {
 	n := apns.Notification{Background: true, Data: map[string]any{"flok_sync": 1, "waiting": waiting, "badge": badge}}
 	for _, d := range devices {
 		go func(d device) {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 			defer cancel()
 			switch err := s.cfg.Push.Send(ctx, apns.Device{Token: d.Token, Sandbox: d.Sandbox}, n); {
 			case errors.Is(err, apns.ErrUnregistered):
 				s.cfg.Logf("push: %s is gone, forgotten", d.label())
-				s.devices.remove(d.Token)
+				_, _ = s.dropDevice(d.Token)
 			case err != nil:
 				s.cfg.Logf("push: sync → %s: %v", d.label(), err)
 			default:
@@ -923,7 +1030,7 @@ func (s *Server) ack(in *instance, id, errText string) {
 	delete(in.pending, id)
 	s.mu.Unlock()
 	if ch != nil {
-		ch <- errText
+		ch <- outcome{errText: errText}
 	}
 }
 
@@ -936,10 +1043,16 @@ func (s *Server) fanout(t *tenant, f wire.Frame) {
 	}
 }
 
+// send queues a frame for the app. A full queue is an app that does not keep up: its stream is
+// closed, since a frame dropped in silence would be missing for good and the reconnect brings
+// everything again. One look (no stream) only waits for its first screen.
 func (a *app) send(f wire.Frame) {
 	select {
 	case a.out <- f:
-	default: // a stalled app: its writer ends the connection when it cannot keep up
+	default:
+		if a.conn != nil {
+			a.stall.Do(func() { go a.conn.CloseNow() })
+		}
 	}
 }
 
@@ -953,8 +1066,8 @@ func (s *Server) event(in *instance, gen uint64, ev wire.Event) {
 	s.fanout(in.tenant, wire.Frame{Type: wire.TypeEvent, Instance: in.name, Event: &ev})
 	badge := s.badgeLocked(in.tenant)
 	devices := s.devices.listTenant(in.tenant.id)
-	s.mu.Unlock()
 	session := sessionOf(in.snap, ev.Pane)
+	s.mu.Unlock()
 	if s.cfg.Push == nil || len(devices) == 0 {
 		return
 	}
@@ -972,7 +1085,7 @@ func (s *Server) event(in *instance, gen uint64, ev wire.Event) {
 			// the overview's next update carries it as an alert (live); a badge-only push, which
 			// shows nothing, keeps the badge where the notification would have put it
 			s.mu.Lock()
-			s.liveAlert[d.Token] = pendingAlert{n: n, what: what, kind: ev.Kind}
+			s.liveAlert[d.Token] = append(s.liveAlert[d.Token], pendingAlert{n: n, what: what, kind: ev.Kind})
 			s.liveSoonLocked(in.tenant)
 			s.mu.Unlock()
 			go s.sendAlert(d, apns.Notification{Badge: n.Badge}, what+": badge", "")
@@ -981,6 +1094,10 @@ func (s *Server) event(in *instance, gen uint64, ev wire.Event) {
 		go s.sendAlert(d, n, what, ev.Kind)
 	}
 }
+
+// pushTimeout bounds one push with its retry: a connection a firewall dropped in silence takes the
+// client 25 s to notice (apns.New), and the retry needs a new one.
+const pushTimeout = 60 * time.Second
 
 // pendingAlert is a finished agent's push waiting for the overview's next update to carry it.
 type pendingAlert struct {
@@ -992,13 +1109,13 @@ type pendingAlert struct {
 // sendAlert sends one notification and logs how it went; a device Apple no longer knows is
 // forgotten.
 func (s *Server) sendAlert(d device, n apns.Notification, what, kind string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 	defer cancel()
 	err := s.cfg.Push.Send(ctx, apns.Device{Token: d.Token, Sandbox: d.Sandbox}, n)
 	switch {
 	case errors.Is(err, apns.ErrUnregistered):
 		s.cfg.Logf("push: %s is gone, forgotten", d.label())
-		s.devices.remove(d.Token)
+		_, _ = s.dropDevice(d.Token)
 	case err != nil:
 		s.cfg.Logf("push: %s: %v", what, err)
 	case kind != "":
@@ -1062,10 +1179,7 @@ func Alert(instance string, ev wire.Event, badge int, session string) apns.Notif
 	}
 	switch kind {
 	case KindPermission:
-		n.Body, n.Category = "● needs you: perm", CategoryPermission
-		if tool := strings.TrimPrefix(strings.TrimPrefix(ev.Reason, "permission"), ":"); tool != "" {
-			n.Body += ":" + tool
-		}
+		n.Body, n.Category = "● "+needsYou(ev.Reason), CategoryPermission
 	case KindQuestion:
 		n.Body, n.Category = "● needs you", CategoryQuestion
 		switch {
@@ -1113,7 +1227,39 @@ func (s *Server) handleInstances(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.snapshotFrame(callerOf(r).t))
 }
 
-// request forwards an answer or a seen mark to an instance and waits for its outcome.
+// unconfirmedError is an answer that went out to the instance and never got its ack: it may have been
+// typed or not, so the phone must not simply send it again.
+type unconfirmedError struct{ instance string }
+
+func (e unconfirmedError) Error() string {
+	return "sent, but " + e.instance + " did not confirm it: look at the agent before sending again"
+}
+
+// Bounds on the wait for an instance's ack. A file may still travel to a remote host, which gets
+// 30 s for it; a form is filled key by key with a look at the screen after each.
+const (
+	slowAnswerWait = 30 * time.Second
+	maxAnswerWait  = 60 * time.Second
+	answerBytesPS  = 500_000 // bytes of files a slow uplink passes on in a second
+)
+
+// waitFor is how long an answer waits for its ack: AnswerWait, longer with what it carries.
+func (s *Server) waitFor(f wire.Frame) time.Duration {
+	wait := s.cfg.AnswerWait
+	a := f.Answer
+	if a == nil || a.Form == nil && len(a.Files) == 0 {
+		return wait
+	}
+	size := 0
+	for _, file := range a.Files {
+		size += len(file.Data)
+	}
+	wait += time.Duration(size) * time.Second / answerBytesPS
+	return min(max(wait, slowAnswerWait), max(maxAnswerWait, s.cfg.AnswerWait))
+}
+
+// request forwards an answer or a seen mark to an instance and waits for its outcome: nil, a
+// refusal (nothing was done), or an unconfirmedError.
 func (s *Server) request(t *tenant, instance string, f wire.Frame) error {
 	s.mu.Lock()
 	in := t.instances[instance]
@@ -1127,29 +1273,53 @@ func (s *Server) request(t *tenant, instance string, f wire.Frame) error {
 	}
 	in.nextID++
 	id := fmt.Sprintf("%d-%d", in.gen, in.nextID)
-	ch := make(chan string, 1)
-	in.pending[id] = ch
+	ch := make(chan outcome, 1)
 	f.ID = id
-	select {
-	case in.out <- f:
-	default:
-		delete(in.pending, id)
+	if !in.send(f) {
 		s.mu.Unlock()
-		return errors.New(instance + " is not keeping up")
+		return errors.New("not sent: " + instance + " is not keeping up, try again")
 	}
+	in.pending[id] = ch
 	s.mu.Unlock()
+	timeout := time.NewTimer(s.waitFor(f))
+	defer timeout.Stop()
 	select {
 	case out := <-ch:
-		if out != "" {
-			return errors.New(out)
+		switch {
+		case out.lost:
+			return unconfirmedError{instance}
+		case out.errText != "":
+			return errors.New(out.errText)
 		}
 		return nil
-	case <-time.After(s.cfg.AnswerWait):
+	case <-timeout.C:
 		s.mu.Lock()
 		delete(in.pending, id)
 		s.mu.Unlock()
-		return errors.New(instance + " did not answer in time")
+		return unconfirmedError{instance}
 	}
+}
+
+// answer sends an answer on, checked against what the instance's flok can take, and logs how it
+// went (what and where, never the text), whichever way the app sent it.
+func (s *Server) answer(t *tenant, instance string, a answer.Answer) error {
+	err := s.request(t, instance, wire.Frame{Type: wire.TypeAnswer, Answer: &a})
+	if err != nil {
+		s.cfg.Logf("answer: %s %s %s: %v", instance, a.Pane, answer.Describe(a), err)
+	} else {
+		s.cfg.Logf("answer: %s %s %s", instance, a.Pane, answer.Describe(a))
+	}
+	return err
+}
+
+// writeRequestError answers a request that failed: 502 for a refusal, 504 with unconfirmed when
+// it may have been carried out all the same.
+func writeRequestError(w http.ResponseWriter, err error) {
+	if errors.As(err, new(unconfirmedError)) {
+		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"error": err.Error(), "unconfirmed": true})
+		return
+	}
+	writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
 }
 
 type answerReq struct {
@@ -1180,11 +1350,10 @@ func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": why})
 		return
 	}
-	if err := s.request(t, req.Instance, wire.Frame{Type: wire.TypeAnswer, Answer: &a}); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+	if err := s.answer(t, req.Instance, a); err != nil {
+		writeRequestError(w, err)
 		return
 	}
-	s.cfg.Logf("answer: %s %s %s", req.Instance, req.Pane, answer.Describe(a))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -1195,7 +1364,7 @@ func (s *Server) handleSeen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.request(callerOf(r).t, req.Instance, wire.Frame{Type: wire.TypeSeen, Pane: req.Pane}); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -1214,6 +1383,13 @@ func (s *Server) handleAppWS(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if a.phone != "" {
 		s.phones.touch(a.phone, time.Now())
+		if _, ok := s.phones.get(a.phone); !ok { // forgotten since it signed in, before forgetPhone could see this stream
+			s.mu.Lock()
+			delete(s.apps, a)
+			s.mu.Unlock()
+			conn.Close(websocket.StatusPolicyViolation, wire.CloseForgotten)
+			return
+		}
 	}
 	ctx := r.Context()
 	wctx, stop := context.WithCancel(ctx)
@@ -1240,13 +1416,13 @@ func (s *Server) handleAppWS(w http.ResponseWriter, r *http.Request) {
 		}
 		switch f.Type {
 		case wire.TypeSubscribe:
-			if f.Instance == "" || f.Pane == "" {
+			if f.Instance == "" || len(f.Instance) > 128 || !paneRef(f.Pane) {
 				continue
 			}
 			s.mu.Lock()
 			key := [2]string{f.Instance, f.Pane}
 			switch {
-			case f.On && !a.subs[key]:
+			case f.On && !a.subs[key] && len(a.subs) < maxSubs:
 				a.subs[key] = true
 				s.subscribeLocked(a.tenant, f.Instance, f.Pane)
 				if sc, ok := a.tenant.instances[f.Instance].screens[f.Pane]; ok { // someone else looks already
@@ -1264,7 +1440,7 @@ func (s *Server) handleAppWS(w http.ResponseWriter, r *http.Request) {
 			s.mu.Unlock()
 		case wire.TypeAnswer, wire.TypeSeen:
 			id, inst := f.ID, f.Instance
-			fwd := wire.Frame{Type: f.Type, Pane: f.Pane}
+			send := func() error { return s.request(a.tenant, inst, wire.Frame{Type: wire.TypeSeen, Pane: f.Pane}) }
 			if f.Type == wire.TypeAnswer {
 				if f.Answer == nil {
 					a.send(wire.Frame{Type: wire.TypeAck, ID: id, Error: "no answer in the frame"})
@@ -1279,13 +1455,12 @@ func (s *Server) handleAppWS(w http.ResponseWriter, r *http.Request) {
 					a.send(wire.Frame{Type: wire.TypeAck, ID: id, Instance: inst, Error: why})
 					continue
 				}
-				fwd.Answer = &n
-				fwd.Pane = ""
+				send = func() error { return s.answer(a.tenant, inst, n) }
 			}
 			go func() {
 				ack := wire.Frame{Type: wire.TypeAck, ID: id, Instance: inst}
-				if err := s.request(a.tenant, inst, fwd); err != nil {
-					ack.Error = err.Error()
+				if err := send(); err != nil {
+					ack.Error, ack.Unconfirmed = err.Error(), errors.As(err, new(unconfirmedError))
 				}
 				a.send(ack)
 			}()
@@ -1293,20 +1468,26 @@ func (s *Server) handleAppWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// paneRef reports whether an app named a pane the way a snapshot does (%12, beta:%12).
+func paneRef(s string) bool {
+	if len(s) > maxPaneRef {
+		return false
+	}
+	_, err := agent.ParsePaneRef(s)
+	return err == nil
+}
+
 // subscribeLocked counts one more app looking at a pane; the first one asks the instance for
 // the screen. The caller holds s.mu.
 func (s *Server) subscribeLocked(t *tenant, name, pane string) {
 	in := t.instances[name]
 	if in == nil {
-		in = &instance{tenant: t, name: name, subs: map[string]int{}, pending: map[string]chan string{}} // not seen yet: remembered for when it comes
+		in = &instance{tenant: t, name: name, subs: map[string]int{}} // not seen yet: remembered for when it comes
 		t.instances[name] = in
 	}
 	in.subs[pane]++
 	if in.subs[pane] == 1 && in.online {
-		select {
-		case in.out <- wire.Frame{Type: wire.TypeSubscribe, Pane: pane, On: true}:
-		default:
-		}
+		in.send(wire.Frame{Type: wire.TypeSubscribe, Pane: pane, On: true})
 	}
 }
 
@@ -1321,11 +1502,11 @@ func (s *Server) unsubscribeLocked(t *tenant, name, pane string) {
 		delete(in.screens, pane)
 		delete(in.feeds, pane)
 		if in.online {
-			select {
-			case in.out <- wire.Frame{Type: wire.TypeSubscribe, Pane: pane, On: false}:
-			default:
-			}
+			in.send(wire.Frame{Type: wire.TypeSubscribe, Pane: pane, On: false})
 		}
+	}
+	if len(in.subs) == 0 && !in.online && in.rec == nil && in.hello.Name == "" { // it was only remembered for this
+		delete(t.instances, name)
 	}
 }
 
@@ -1378,10 +1559,13 @@ func (s *Server) handleDeviceAdd(w http.ResponseWriter, r *http.Request) {
 	d := device{Token: req.Token, Name: req.Name, Sandbox: req.Sandbox, Added: time.Now(), Prefs: req.Prefs, Phone: who.phone, Tenant: who.tenant}
 	if had && prev.Tenant != who.tenant { // the same phone paired into another tenant: it moves, with nothing of the old
 		d.Prefs, d.ActivityStart, d.Activities = req.Prefs, "", nil
-		s.devices.remove(req.Token)
+		if _, err := s.dropDevice(req.Token); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
 		had = false
 		if prev.Phone != "" && !s.devices.anyFor(prev.Phone) {
-			if old, ok := s.forgetPhone(prev.Phone); ok {
+			if old, ok, err := s.forgetPhone(prev.Phone); ok && err == nil {
 				s.cfg.Logf("phone %s (%s) paired again in another tenant: the old pairing is forgotten", old.Name, old.ID)
 			}
 		}
@@ -1394,7 +1578,7 @@ func (s *Server) handleDeviceAdd(w http.ResponseWriter, r *http.Request) {
 	// the same push token under a new pairing is the same phone paired again: the old pairing,
 	// with no device left to it, is forgotten, so its key stops working
 	if had && prev.Phone != "" && d.Phone != "" && prev.Phone != d.Phone && !s.devices.anyFor(prev.Phone) {
-		if old, ok := s.forgetPhone(prev.Phone); ok {
+		if old, ok, err := s.forgetPhone(prev.Phone); ok && err == nil {
 			s.cfg.Logf("phone %s (%s) paired again as %s: the old pairing is forgotten", old.Name, old.ID, d.Phone)
 		}
 	}
@@ -1413,7 +1597,8 @@ type pairReq struct {
 // address that keeps guessing is slowed (ipLimiter); the code is 40 bits and lives five minutes.
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	ip, now := clientIP(r), time.Now()
-	if ok, retry := s.pairLimit.allow(ip, now); !ok {
+	key := rateKey(ip)
+	if ok, retry := s.pairLimit.allow(key, now); !ok {
 		retry = retry.Round(time.Second)
 		if retry < time.Second {
 			retry = time.Second
@@ -1434,12 +1619,12 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	t, instance, reqID, ok := s.redeemCode(code, now)
 	if !ok {
-		s.pairLimit.failed(ip, now)
+		s.pairLimit.failed(key, now)
 		s.cfg.Logf("pair: a code from %s was not valid", ip)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "that code is not valid any more: run flok phone pair again"})
 		return
 	}
-	s.pairLimit.succeeded(ip)
+	s.pairLimit.succeeded(key)
 	tok := NewToken()
 	p := phone{ID: newPhoneID(), Tenant: t.id, Name: phoneName(req.Name), TokenSHA256: hashToken(tok), Paired: now, LastSeen: now, Instance: instance}
 	if err := s.phones.add(p); err != nil {
@@ -1450,10 +1635,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if in := t.instances[instance]; in != nil && in.online { // the terminal that shows the code hears it was taken
 		s.cfg.Logf("phone %s (%s) paired through %s", p.Name, p.ID, in.label())
-		select {
-		case in.out <- wire.Frame{Type: wire.TypePhone, ID: reqID, Phone: &wire.Phone{Op: "paired", Phone: &info}}:
-		default:
-		}
+		in.send(wire.Frame{Type: wire.TypePhone, ID: reqID, Phone: &wire.Phone{Op: "paired", Phone: &info}})
 	} else {
 		s.cfg.Logf("phone %s (%s) paired through %s", p.Name, p.ID, instance)
 	}
@@ -1484,7 +1666,11 @@ func (s *Server) phoneOp(in *instance, gen uint64, id string, p wire.Phone) {
 		case !ok:
 			reply.Error = "no phone " + strings.TrimSpace(p.Name) + " (flok phone list; two of one name go by id)"
 		default:
-			old, _ := s.forgetPhone(ph.ID)
+			old, _, err := s.forgetPhone(ph.ID)
+			if err != nil {
+				reply.Error = notForgotten(ph.Name, err)
+				break
+			}
 			info := old.info()
 			reply.Phone.Phone = &info
 			reply.Phone.Phones = s.phoneInfos(in.tenant.id)
@@ -1500,24 +1686,37 @@ func (s *Server) phoneOp(in *instance, gen uint64, id string, p wire.Phone) {
 func (s *Server) replyTo(in *instance, gen uint64, reply wire.Frame) {
 	s.mu.Lock()
 	if in.gen == gen && in.online {
-		select {
-		case in.out <- reply:
-		default:
-		}
+		in.send(reply)
 	}
 	s.mu.Unlock()
 }
 
+// notForgotten is the reply when a key could not be taken out of the relay's files.
+func notForgotten(name string, err error) string {
+	return name + " is not forgotten, its key still works: the relay could not save it (" + err.Error() + "); try again once that is fixed"
+}
+
 // forgetPhone revokes a phone: its key stops working, the devices it registered go (its pushes
 // stop) and its open streams are closed with wire.CloseForgotten, outside s.mu (a close shakes
-// hands). False when there is no such phone.
-func (s *Server) forgetPhone(id string) (phone, bool) {
-	p, ok := s.phones.remove(id)
-	if !ok {
-		return phone{}, false
-	}
-	for _, d := range s.devices.removeByPhone(id) {
+// hands). False when there is no such phone; an error (logged) when the files could not be
+// written, and the phone is still paired then.
+func (s *Server) forgetPhone(id string) (phone, bool, error) {
+	devs, err := s.devices.removeByPhone(id) // first: without its phone nothing would take them out again
+	for _, d := range devs {
+		s.forgetLiveOf(d)
 		s.cfg.Logf("device %s removed with its phone", d.label())
+	}
+	var p phone
+	ok := true
+	if err == nil {
+		p, ok, err = s.phones.remove(id)
+	}
+	if err != nil {
+		s.cfg.Logf("phone %s not forgotten: %v", id, err)
+		return p, true, err
+	}
+	if !ok {
+		return phone{}, false, nil
 	}
 	s.mu.Lock()
 	var conns []frameConn
@@ -1528,9 +1727,23 @@ func (s *Server) forgetPhone(id string) (phone, bool) {
 	}
 	s.mu.Unlock()
 	for _, c := range conns {
-		_ = c.Close(websocket.StatusPolicyViolation, wire.CloseForgotten)
+		go c.Close(websocket.StatusPolicyViolation, wire.CloseForgotten)
 	}
-	return p, true
+	return p, true, nil
+}
+
+// dropDevice takes a device out, with what the activity rounds remember of it; false when it is
+// not registered, an error (logged) when the file could not be written and it still is.
+func (s *Server) dropDevice(tok string) (bool, error) {
+	d, ok, err := s.devices.remove(tok)
+	if err != nil {
+		s.cfg.Logf("device %s not removed: %v", d.label(), err)
+		return ok, err
+	}
+	if ok {
+		s.forgetLiveOf(d)
+	}
+	return ok, nil
 }
 
 // handleDevicePrefs replaces a phone's notification settings (the app sends them whole).
@@ -1577,7 +1790,8 @@ func (s *Server) handleDeviceActivity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, ok := s.ownDevice(w, r); !ok {
+	before, ok := s.ownDevice(w, r)
+	if !ok {
 		return
 	}
 	tok := r.PathValue("token")
@@ -1591,7 +1805,12 @@ func (s *Server) handleDeviceActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	delete(s.liveStarted, tok)      // the phone answered: what it runs is known now
+	delete(s.liveStarted, tok) // the phone answered: what it runs is known now
+	for _, a := range before.Activities {
+		if !slices.ContainsFunc(req.Activities, func(b Activity) bool { return b.Token == a.Token }) {
+			s.endDoneLocked(a.Token)
+		}
+	}
 	s.liveSoonLocked(callerOf(r).t) // a new activity gets the current state at once
 	s.mu.Unlock()
 	s.cfg.Logf("device %s: %d live activities, start token %v", short(tok), len(req.Activities), req.Start != "")
@@ -1606,8 +1825,8 @@ var ScreenWait = 4 * time.Second
 // app's subscription already holds) and lets go.
 func (s *Server) handleScreen(w http.ResponseWriter, r *http.Request) {
 	inst, pane := r.URL.Query().Get("instance"), r.URL.Query().Get("pane")
-	if inst == "" || pane == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "instance and pane are needed"})
+	if inst == "" || !paneRef(pane) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "instance and pane (%12, beta:%12) are needed"})
 		return
 	}
 	key := [2]string{inst, pane}
@@ -1631,7 +1850,9 @@ func (s *Server) handleScreen(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		s.mu.Lock()
 		delete(s.apps, a)
-		s.unsubscribeLocked(t, inst, pane)
+		if a.subs[key] { // not when the instance was dropped meanwhile
+			s.unsubscribeLocked(t, inst, pane)
+		}
 		s.mu.Unlock()
 	}()
 	if ok {
@@ -1661,7 +1882,11 @@ func (s *Server) handleDeviceRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := r.PathValue("token")
-	if !s.devices.remove(tok) {
+	switch ok, err := s.dropDevice(tok); {
+	case err != nil:
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	case !ok:
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such device"})
 		return
 	}

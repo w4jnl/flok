@@ -5,10 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -45,23 +41,10 @@ type phoneStore struct {
 
 func loadPhones(dir string) (*phoneStore, error) {
 	ps := &phoneStore{byID: map[string]phone{}, byHash: map[string]string{}, seen: map[string]time.Time{}}
-	if dir == "" {
-		return ps, nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-	ps.path = filepath.Join(dir, "phones.json")
-	data, err := os.ReadFile(ps.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return ps, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	var list []phone
-	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, errors.New(ps.path + ": " + err.Error())
+	var err error
+	if ps.path, err = loadList(dir, "phones.json", &list); err != nil {
+		return nil, err
 	}
 	for _, p := range list {
 		if p.Tenant == "" {
@@ -169,18 +152,24 @@ func (ps *phoneStore) get(id string) (phone, bool) {
 	return p, ok
 }
 
-func (ps *phoneStore) remove(id string) (phone, bool) {
+// remove revokes a phone's key; false when there is no such phone. A failed save leaves the phone
+// and says so: its key would work again after a restart.
+func (ps *phoneStore) remove(id string) (phone, bool, error) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	p, ok := ps.byID[id]
 	if !ok {
-		return phone{}, false
+		return phone{}, false, nil
 	}
+	seen := ps.seen[id]
 	delete(ps.byID, id)
 	delete(ps.byHash, p.TokenSHA256)
 	delete(ps.seen, id)
-	_ = ps.saveLocked()
-	return p, true
+	if err := ps.saveLocked(); err != nil {
+		ps.byID[id], ps.byHash[p.TokenSHA256], ps.seen[id] = p, id, seen
+		return p, true, err
+	}
+	return p, true, nil
 }
 
 // touch notes that the phone's app connected; the file is rewritten at most every few minutes
@@ -203,23 +192,12 @@ func (ps *phoneStore) touch(id string, now time.Time) {
 }
 
 func (ps *phoneStore) saveLocked() error {
-	if ps.path == "" {
-		return nil
-	}
 	list := make([]phone, 0, len(ps.byID))
 	for _, p := range ps.byID {
 		list = append(list, p)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Paired.Before(list[j].Paired) })
-	data, err := json.MarshalIndent(list, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := ps.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, ps.path)
+	return saveList(ps.path, list)
 }
 
 func hashToken(tok string) string {

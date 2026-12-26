@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/w4jnl/flok/internal/feed"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/w4jnl/flok/internal/agent"
 	"github.com/w4jnl/flok/internal/answer"
+	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/link"
 	"github.com/w4jnl/flok/internal/link/wire"
 	"github.com/w4jnl/flok/internal/relay/apns"
@@ -233,7 +233,7 @@ func TestRelayEndToEnd(t *testing.T) {
 	}
 	push.mu.Lock()
 	if len(push.sent) != 1 || push.to[0] != (apns.Device{Token: "devicetoken123", Sandbox: true}) || push.sent[0].Title != "api" || push.sent[0].Subtitle != "home · Hugo" ||
-		push.sent[0].Body != "● needs you: perm:Bash" || push.sent[0].Sound != SoundRequest || !push.sent[0].Mutable || push.sent[0].Data["push_kind"] != KindPermission ||
+		push.sent[0].Body != "● wants to run Bash" || push.sent[0].Sound != SoundRequest || !push.sent[0].Mutable || push.sent[0].Data["push_kind"] != KindPermission ||
 		push.sent[0].Category != CategoryPermission || *push.sent[0].Badge != 1 || push.sent[0].CollapseID != "home:%1" || !push.sent[0].TimeSensitive {
 		t.Fatalf("push: %+v", push.sent)
 	}
@@ -382,17 +382,20 @@ func TestAlertWords(t *testing.T) {
 	if n.Title != "docs" || n.Subtitle != "office / beta · Docs" || n.Body != "✓ done" || n.Category != CategoryDone || n.TimeSensitive || n.Sound != SoundDone {
 		t.Fatalf("done: %+v", n)
 	}
+	if n := Alert("home", wire.Event{Pane: "%1", Agent: "api", Kind: "blocked", Reason: "permission:Edit"}, 0, ""); n.Body != "● wants to use Edit" {
+		t.Fatalf("a permission for another tool: %+v", n)
+	}
 	n = Alert("home", wire.Event{Pane: "%1", Agent: "api", Kind: "blocked", Reason: "question"}, 2, "")
 	if n.Subtitle != "home" || n.Body != "● needs you: question" || n.Category != CategoryQuestion || *n.Badge != 2 || !n.TimeSensitive || n.Sound != SoundRequest {
 		t.Fatalf("question: %+v", n)
 	}
-	if n := Alert("home", wire.Event{Pane: "%1", Agent: "api", Kind: "blocked", Reason: "permission"}, 0, ""); n.Body != "● needs you: perm" || n.Category != CategoryPermission {
+	if n := Alert("home", wire.Event{Pane: "%1", Agent: "api", Kind: "blocked", Reason: "permission"}, 0, ""); n.Body != "● needs a permission" || n.Category != CategoryPermission {
 		t.Fatalf("a permission without a tool: %+v", n)
 	}
 	if n := Alert("home", wire.Event{Pane: "%1", Agent: "api", Kind: "error"}, 0, ""); n.Body != "✗ failed" || n.Data["push_kind"] != KindError {
 		t.Fatalf("error: %+v", n)
 	}
-	if NewToken() == NewToken() || len(NewToken()) != 48 {
+	if a, b := NewToken(), NewToken(); a == b || len(a) != 48 {
 		t.Fatal("tokens must be random hex")
 	}
 }
@@ -627,7 +630,7 @@ func TestOverviewCountsAndRanks(t *testing.T) {
 	if ov.Working != 2 || ov.Waiting != 1 || ov.Done != 1 {
 		t.Fatalf("counts (an offline instance does not count): %+v", ov)
 	}
-	if len(ov.Rows) != 3 || ov.Rows[0].Agent != "asks" || ov.Rows[0].Label != "needs you: perm:Bash" || ov.Rows[1].Agent != "done-unseen" || ov.Rows[2].Agent != "w-old" || ov.Rows[2].Label != "working" {
+	if len(ov.Rows) != 3 || ov.Rows[0].Agent != "asks" || ov.Rows[0].Label != "wants to run Bash" || ov.Rows[1].Agent != "done-unseen" || ov.Rows[2].Agent != "w-old" || ov.Rows[2].Label != "working" {
 		t.Fatalf("rows: asking, finished unseen, longest working; no tool: %+v", ov.Rows)
 	}
 	if ov.Rows[2].Since != float64(at(0).Unix()) || ov.Rows[0].Pane != "%3" {
