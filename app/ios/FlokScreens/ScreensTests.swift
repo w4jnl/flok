@@ -22,6 +22,7 @@ final class ScreensTests: XCTestCase {
 
         // notifications allowed, and their settings
         app.buttons["Settings"].tap()
+        for _ in 0..<6 where !app.buttons["Enable notifications"].isHittable { app.swipeUp() } // below the fold
         if app.buttons["Enable notifications"].waitForExistence(timeout: 5) {
             app.buttons["Enable notifications"].tap()
             let allow = springboard.alerts.buttons["Allow"]
