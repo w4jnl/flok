@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -159,6 +160,12 @@ func TestLayoutCommandsSayWhenThereIsNoSidebar(t *testing.T) {
 		if rc, _, errw := run(t, "", c); rc != 1 || !strings.Contains(errw, "not running") {
 			t.Errorf("%s: rc %d, %q", c, rc, errw)
 		}
+	}
+	if _, err := exec.LookPath("tmux"); err != nil { // the macOS runner: flok cannot know what runs, and says so
+		if rc, _, errw := run(t, "", "down"); rc != 1 || !strings.Contains(errw, "tmux") {
+			t.Errorf("down without tmux: rc %d, %q", rc, errw)
+		}
+		return
 	}
 	if rc, _, errw := run(t, "", "down"); rc != 0 {
 		t.Errorf("down with nothing running: rc %d, %q", rc, errw)
