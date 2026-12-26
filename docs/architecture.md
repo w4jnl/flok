@@ -241,7 +241,9 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   Enter into a permission prompt unless `Force` (the user was asked); checked in the sidebar for
   every pane, so an older host is covered, and again in `remote.TypeAnswer`. The relay waits 8 s
   for the ack, 30 s for a form, up to 60 s with files; a wait that ends without one is a 504 with
-  `unconfirmed`, never "failed".
+  `unconfirmed`, never "failed". What a permission is about travels whole as `Agent.Ask`
+  (`agent.ToolAsk`, from the PermissionRequest itself, gone with the block): `ToolDetail` is the last
+  tool started, cut for a row, and may be another tool's.
   `internal/answer` is the allowlist every path goes through:
   named keys, text of ≤ 8000 printable runes (one line of ≤ `MaxText` 200 is typed with
   `send-keys -l --`, anything longer or multi-line, `Long`, is pasted through the tmux buffer
@@ -369,7 +371,7 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   share; `FlokWidgets` is the Live Activity, `Flok/LiveActivities.swift` its token plumbing): `Model/Wire.swift` mirrors the relay JSON (snake_case, Go's RFC 3339 dates),
   `Model/Relay.swift` is the `@MainActor @Observable` client (URLSessionWebSocketTask to
   `/api/ws`, backoff, subscriptions resent on reconnect, HTTP for answer/seen/devices so a
-  lock-screen action works without the socket), `Notifications.swift` the categories
+  lock-screen action works without the socket), `Model/Drafts.swift` a draft per agent with its failure, `Model/Presence.swift` what is live, gone or away and the permission banner, `Shared/Expect.swift` the prompt an answer is for, `RootView` a split view on regular width; `Notifications.swift` the categories
   (`APPROVE` = Enter, `DENY` = Escape, `SEEN`) and the APNs token → `/api/devices` once per
   relay+token. The simulator takes `-relayURL`, `-deviceToken` and `-open inst:%N` launch
   arguments; `simctl push` delivers a payload file for the notification path. `app/API.md` is

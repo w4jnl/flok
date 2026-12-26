@@ -18,6 +18,19 @@ updates this file first. Dates are the tag dates.
 - **Large photos and PDFs reach agents on remote hosts.** Over about 3 MB they ended the
   connection. The host needs this version too.
 
+**iPhone and iPad**
+
+- **A permission shows the whole command, with Approve and Deny,** above the agent's screen.
+- **Reply is gone from permission notifications,** where its Enter approved the prompt. The app
+  asks before it sends words to an agent that waits for one.
+- **What could not be sent stays in the reply field with the reason,** one draft per agent. An
+  answer from the Lock Screen that failed tells you.
+- **"Not connected · last update 14:02"** when the relay is away. An agent that ended says so.
+- **iPad: the agents on the left, the chosen one on the right.**
+- A pairing link asks before it replaces your relay.
+- Larger touch targets, better contrast, VoiceOver names for the keys, a failed agent with ✗
+  instead of ✓, and a layout that holds at the largest text sizes.
+
 **Hosts**
 
 - **A host that drops out of reach keeps its agents for ten minutes,** grey and marked stale, in the

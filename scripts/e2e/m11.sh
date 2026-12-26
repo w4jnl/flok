@@ -164,7 +164,8 @@ expect "one look at the screen (the notification's expanded view)" '"pane":"'"$A
 expect_soon "… and the agent's feed, read from its transcript: a reset with the prompt and the tool as one line" '"type":"feed","instance":"e2e","feed":."pane":"'"$AGENT"'","reset":true,"items":\[."id":"u1","kind":"prompt",[^]]*"text":"run the tests please"\},\{"id":"a1","kind":"tool",[^]]*"text":"Ran Run the tests","tool":"Bash"' cat "$T/tail.out"
 transcript_line assistant a2 2 '{"type":"text","text":"All green."}' >> "$T/ph1.jsonl"
 expect_soon "what the transcript adds follows on its own, without a reset" '"type":"feed","instance":"e2e","feed":."pane":"'"$AGENT"'","items":\[."id":"a2","kind":"text",[^]]*"text":"All green."' cat "$T/tail.out"
-expect "the feed carries no tool input" '^0$' "$(grep -c '"npm test"' "$T/tail.out" || true)"
+expect "the feed carries no tool input" '^0$' "$(grep '"type":"feed"' "$T/tail.out" | grep -c '"npm test"' || true)"
+expect_soon "the permission carries the command it is about" '"reason":"permission:Bash","ask":"npm test"' cat "$T/tail.out"
 
 # --- the phone answers -------------------------------------------------------------------------
 expect "an answer is typed into the agent pane" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","text":"y","keys":["enter"]}')"

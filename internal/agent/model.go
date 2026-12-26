@@ -39,6 +39,7 @@ type Agent struct {
 	StateSince     time.Time      `json:"state_since"`
 	Reason         string         `json:"reason,omitempty"`
 	Form           *Form          `json:"form,omitempty"` // the question form it waits on (Reason "question"), gone with the block
+	Ask            string         `json:"ask,omitempty"`  // what the tool it asks permission for wants to do (Reason "permission:…"), gone with the block
 	LastEvent      string         `json:"last_event,omitempty"`
 	LastEventAt    time.Time      `json:"last_event_at,omitempty"`
 	CurrentTool    string         `json:"current_tool,omitempty"`
@@ -60,7 +61,7 @@ type Agent struct {
 // question form left behind would still be offered on the phone). StateSince is the caller's:
 // the merge keeps the state's own, the record gets the moment of the correction.
 func (a *Agent) Rest() {
-	a.State, a.Reason, a.Form = Idle, "", nil
+	a.State, a.Reason, a.Form, a.Ask = Idle, "", nil, ""
 	a.CurrentTool, a.ToolDetail, a.TurnStarted = "", "", time.Time{}
 }
 

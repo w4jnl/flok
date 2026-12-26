@@ -183,7 +183,14 @@ struct PresenceTests {
     }
 
     @Test func aPermissionShowsItsToolAndCommand() throws {
-        let p = try #require(PermissionPrompt(Made.permission))
+        // an older flok: the row's detail, only when it is the tool the prompt is about
+        let old = try #require(PermissionPrompt(Made.permission))
+        #expect(old.detail == nil)
+        let p = try #require(PermissionPrompt(Made.agent(#","reason":"permission:Bash","tool":"Bash","detail":"npm run db:reset && np…","state_since":"2026-12-26T09:00:00.123456+01:00""#, state: "blocked")))
+        let other = try #require(PermissionPrompt(Made.agent(#","reason":"permission:Bash","tool":"Read","detail":"notes.md""#, state: "blocked")))
+        #expect(other.detail == nil)
+        let whole = try #require(PermissionPrompt(Made.agent(#","reason":"permission:Bash","ask":"npm run db:reset && npm test","tool":"Read","detail":"notes.md""#, state: "blocked")))
+        #expect(whole.detail == "npm run db:reset && npm test" && !whole.cut)
         #expect(p.title == "Wants to run Bash" && p.detail == "npm run db:reset && np…" && p.cut && p.expect == AnswerExpect(Made.permission))
         #expect(PermissionPrompt(Made.question) == nil && PermissionPrompt(Made.agent(#","reason":"permission:Bash""#, state: "working")) == nil)
         #expect(PermissionPrompt.approve == ["Enter"] && PermissionPrompt.deny == ["Escape"])

@@ -32,6 +32,7 @@ type Agent struct {
 	State       agent.State `json:"state"`
 	Reason      string      `json:"reason,omitempty"`
 	Form        *agent.Form `json:"form,omitempty"` // a question's form, for the phone to render and answer
+	Ask         string      `json:"ask,omitempty"`  // a permission: what the tool wants to do, whole, for the phone's Approve
 	Tool        string      `json:"tool,omitempty"`
 	Detail      string      `json:"detail,omitempty"`
 	Unseen      int         `json:"unseen"`
@@ -132,7 +133,11 @@ func FromMerge(s merge.Snapshot) Snapshot {
 	out := Snapshot{SidebarPID: os.Getpid(), Unseen: s.Unseen,
 		Focus: Focus{Host: s.Focus.Host, SessionName: s.Focus.SessionName, PaneID: s.Focus.PaneID}}
 	for _, a := range s.Agents {
-		out.Agents = append(out.Agents, Agent{PaneID: a.PaneID, Host: a.Host, SessionID: a.SessionID, SessionName: a.SessionName,
+		ask := a.Ask
+		if a.State != agent.Blocked { // the merge moved on before the hooks did
+			ask = ""
+		}
+		out.Agents = append(out.Agents, Agent{Ask: ask, PaneID: a.PaneID, Host: a.Host, SessionID: a.SessionID, SessionName: a.SessionName,
 			WindowID: a.WindowID, Name: a.Name, Kind: a.Kind, State: a.State, Reason: a.Reason, Form: a.Form, Tool: a.CurrentTool,
 			Detail: a.ToolDetail, Unseen: a.Unseen, StateSince: a.StateSince, HasHooks: a.HasHooks, Stale: a.Stale})
 	}

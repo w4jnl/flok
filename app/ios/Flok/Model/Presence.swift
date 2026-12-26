@@ -81,7 +81,11 @@ struct PermissionPrompt: Equatable, Sendable {
     init?(_ a: Agent) {
         guard a.asksPermission else { return nil }
         title = PromptWords.blocked(a.reason).prefix(1).uppercased() + PromptWords.blocked(a.reason).dropFirst()
-        detail = (a.detail ?? "").isEmpty ? nil : a.detail
+        // An older flok sends the last tool's detail only: another tool may have started since the
+        // prompt, and its command must not stand next to Approve.
+        let own = a.tool.map { a.reason == "permission:" + $0 } ?? false
+        let words = a.ask ?? (own ? a.detail : nil) ?? ""
+        detail = words.isEmpty ? nil : words
         cut = detail?.hasSuffix("…") ?? false
         expect = AnswerExpect(a)
     }

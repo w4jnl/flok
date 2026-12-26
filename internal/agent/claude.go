@@ -83,6 +83,7 @@ func (Claude) MapHook(raw map[string]any) (Event, bool) {
 		}
 		ev.Kind, ev.Reason = EvBlocked, "permission"
 		ev.Tool, ev.Detail = ToolSummary(str(raw, "tool_name"), sub(raw, "tool_input"))
+		ev.Ask = ToolAsk(str(raw, "tool_name"), sub(raw, "tool_input"))
 	case "Notification":
 		switch str(raw, "notification_type") {
 		case "permission_prompt":

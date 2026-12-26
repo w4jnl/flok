@@ -60,6 +60,9 @@ func main() {
 
 func with(a snapshot.Agent, reason, tool, detail string, unseen int, since time.Time) snapshot.Agent {
 	a.Reason, a.Tool, a.Detail, a.Unseen, a.StateSince = reason, tool, detail, unseen, since
+	if a.State == agent.Blocked {
+		a.Ask = detail
+	}
 	return a
 }
 

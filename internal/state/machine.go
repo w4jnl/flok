@@ -85,6 +85,9 @@ func Apply(a *agent.Agent, ev agent.Event, focused func() bool, now time.Time) E
 		if ev.Form != nil || !dup { // the form goes with its question; the same block announced again without it keeps it
 			a.Form = ev.Form
 		}
+		if ev.Ask != "" || !dup {
+			a.Ask = ev.Ask
+		}
 		if !dup {
 			addNotification(a, "blocked", now)
 			if !focused() {
@@ -113,6 +116,9 @@ func Apply(a *agent.Agent, ev agent.Event, focused func() bool, now time.Time) E
 		}
 	case agent.EvSessionEnd:
 		fx.Delete = true
+	}
+	if a.State != agent.Blocked {
+		a.Ask = "" // it belongs to the prompt
 	}
 	return fx
 }

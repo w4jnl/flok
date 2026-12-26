@@ -188,12 +188,17 @@ offline:
 {"updated_at","unseen":int,
  "focus":{"host"?,"session_name"?,"pane_id"?},
  "agents":[{"pane_id","host"?,"session_id","session_name","window_id","name","kind",
-            "state":"working|blocked|paused|done|idle|unknown","reason"?,"form"?,"tool"?,"detail"?,
-            "unseen":int,"state_since":time,"has_hooks":bool}],
+            "state":"working|blocked|paused|done|idle|unknown","reason"?,"form"?,"ask"?,"tool"?,"detail"?,
+            "unseen":int,"state_since":time,"has_hooks":bool,"stale"?:bool}],
  "sessions":[{"id","host"?,"name","rollup"?,"agents":int}],
  "hosts":[{"name","mode","state","detail"?,"agents","pending","front"}],   absent without remote hosts
  "front_host"?, "keep_awake"?, "link":{"state","detail"?,"since","url"}}
 ```
+
+`ask` is what the tool a permission is about wants to do, whole (a command with its line breaks, a
+path, an address, at most 2000 characters): show it next to Approve. `tool` and `detail` are the last tool
+started, shortened for a row, and may be another tool's. `stale`: the agent's host is not
+connected, this is the last that was seen of it; an answer to it is refused.
 
 `event.kind` is `blocked`, `done` or `error`; `reason` for a block is `permission:<tool>`,
 `question`, or another wait; an event for a question carries `question`, the first question in

@@ -57,11 +57,15 @@ struct PermissionBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let detail = prompt.detail {
-                Text(detail)
-                    .font(.system(.callout, design: .monospaced))
-                    .lineLimit(compact ? 1 : 4)
-                    .fixedSize(horizontal: false, vertical: true) // what is approved is read whole; the screen gives way
-                    .textSelection(.enabled)
+                let words = Text(detail).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Group { // what is approved is read whole: a long command scrolls, it is never cut
+                    if compact || detail.count > 140 || detail.filter({ $0 == "\n" }).count > 3 {
+                        ScrollView { words }.frame(height: compact ? 44 : 130)
+                    } else {
+                        words.fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(UIColor.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))

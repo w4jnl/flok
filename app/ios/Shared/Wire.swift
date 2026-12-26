@@ -151,6 +151,8 @@ struct Agent: Decodable, Sendable, Identifiable, Hashable {
     /// The question form a blocked agent waits on (reason "question"), when the instance's hook
     /// saw it; nil on an older flok, or for a question the hooks did not report.
     var form: QuestionForm?
+    /// What the tool it asks permission for wants to do, whole; nil on an older flok.
+    var ask: String?
     var tool: String?
     var detail: String?
     var unseen: Int
