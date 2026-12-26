@@ -53,7 +53,7 @@ A panel that is too short for its rows says so in its header: `+3 ↓` for three
 for rows above, orange when one of them waits for you. When a key could not do what it should
 (a pane that is gone, a host that is not connected), the footer says why for six seconds or
 until the next key. Warnings follow, the one that needs you first; `(+2)` stands for two more,
-which the help lists. The rail has no footer: a `!` at the end of its second line stands for the
+which the help lists. The rail has no footer: a `!` at the end of the line above the agents stands for the
 message, red for an error, orange for a warning, and `n` and `x`, which ask something there,
 widen the sidebar first.
 

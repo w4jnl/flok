@@ -671,7 +671,7 @@ func (m Model) gotoCmd(host, sess, win, pane string, keepFocus bool) tea.Cmd {
 	if why := m.notConnected(host); why != "" { // a lost host's rows are still listed; its parked pane is no place to go
 		return func() tea.Msg { return switchedMsg{errors.New(why)} }
 	}
-	inner, tty, outer, onSwitch, rem, p := m.d.Inner, m.local.Focus.ClientTTY, m.d.Outer, m.d.OnSwitch, m.remote, m.p
+	inner, tty, outer, onSwitch, rem := m.d.Inner, m.local.Focus.ClientTTY, m.d.Outer, m.d.OnSwitch, m.remote
 	remoteTTY, mode := "", hosts.ModeFull
 	if v, ok := m.remotes[host]; ok {
 		remoteTTY = v.snap.Focus.ClientTTY
@@ -679,6 +679,7 @@ func (m Model) gotoCmd(host, sess, win, pane string, keepFocus bool) tea.Cmd {
 	if h, ok := m.hostSet.Get(host); ok {
 		mode = h.Mode
 	}
+	local := "" // the local pane the jump reached, set and read on the command's goroutine
 	do := func(front string) error {
 		var err error
 		switch {
@@ -698,7 +699,7 @@ func (m Model) gotoCmd(host, sess, win, pane string, keepFocus bool) tea.Cmd {
 		if err == nil && pane != "" { // seen once it is on screen; a serve marks it itself when its jump worked
 			switch {
 			case host == "":
-				p.MarkSeen(pane)
+				local = pane
 			case mode == hosts.ModePlain:
 				rem.MarkSeen(host, pane)
 			}
@@ -711,11 +712,28 @@ func (m Model) gotoCmd(host, sess, win, pane string, keepFocus bool) tea.Cmd {
 		}
 		return err
 	}
-	if host != m.front {
-		return m.swapCmd(host, do)
-	}
 	right := m.d.RightPane
-	return func() tea.Msg { return switchedMsg{do(right)} }
+	jump := func() tea.Msg { return switchedMsg{do(right)} }
+	if host != m.front {
+		jump = m.swapCmd(host, do)
+	}
+	if jump == nil || host != "" {
+		return jump
+	}
+	return func() tea.Msg {
+		if msg := jump(); local == "" {
+			return msg
+		} else {
+			return seenMsg{local, msg}
+		}
+	}
+}
+
+// seenMsg is a jump's result with the local pane it reached: the poller, which only Update may
+// touch, marks it seen.
+type seenMsg struct {
+	pane string
+	next tea.Msg
 }
 
 // hostKey runs a servers-panel key on the selected row: c connect, d disconnect, r reconnect

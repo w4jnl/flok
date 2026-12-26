@@ -612,6 +612,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.publish() // for flok-bar and other out-of-process readers
 		m.clamp()
 		return m, batch(append(cmds, m.animCmd())...)
+	case seenMsg:
+		m.p.MarkSeen(msg.pane)
+		return m.Update(msg.next)
 	case switchedMsg:
 		if msg.err != nil {
 			m.fail(msg.err.Error())

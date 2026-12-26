@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -749,5 +750,29 @@ func TestLostHostKeepsItsRows(t *testing.T) {
 	m.onRemote(remote.Msg{Host: "gone", State: remote.Connected})
 	if len(m.remotes) != 1 {
 		t.Fatalf("views %v", m.remotes)
+	}
+}
+
+type failingTmux struct{ err error }
+
+func (failingTmux) Label() string                   { return "failing" }
+func (f failingTmux) Run(...string) (string, error) { return "", f.err }
+
+// A pane is marked seen when the jump to it worked, and only then.
+func TestJumpMarksSeenWhenItWorked(t *testing.T) {
+	m, fake := newTestModel(t)
+	st := m.d.Store
+	m.d.Inner, m.local.Focus.ClientTTY = fake, "/dev/ttys1"
+	next, _ := m.Update(m.gotoCmd("", "$1", "@1", "%1", true)())
+	m = next.(Model)
+	if _, ok := st.LoadSeen()["%1"]; !ok {
+		t.Fatalf("a jump that worked: %v", st.LoadSeen())
+	}
+	m.local.Focus.ClientTTY = "/dev/ttys1"
+	m.d.Inner = failingTmux{errors.New("can't find pane: %2")}
+	next, _ = m.Update(m.gotoCmd("", "$1", "@1", "%2", true)())
+	m = next.(Model)
+	if _, ok := st.LoadSeen()["%2"]; ok || m.actionErr != "can't find pane: %2" {
+		t.Fatalf("a jump that failed: %v %q", st.LoadSeen(), m.actionErr)
 	}
 }
