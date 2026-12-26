@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/w4jnl/flok/internal/merge"
 	"github.com/w4jnl/flok/internal/remote"
 	"github.com/w4jnl/flok/internal/state"
 )
@@ -61,6 +62,9 @@ func (m *Model) runRequest(r state.Request) tea.Cmd {
 		}
 		return m.frontCmd(r.Host, false)
 	case "last": // `flok last session|window|pane|server`: back along the focus history
+		if m.front == "" && r.Pane != "" { // the key knows where the client is; the last poll may not yet
+			m.note(merge.Focus{Found: true, SessionID: r.Session, WindowID: r.Window, PaneID: r.Pane})
+		}
 		return m.lastCmd(r.Kind)
 	case "phone", "link", "tenant": // `flok phone`, `flok link approve|list|forget`, `flok tenant`: asked of the relay over the link
 		return m.relayRequest(r)

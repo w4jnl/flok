@@ -77,7 +77,8 @@ One binary, several roles selected by subcommand (`internal/cli/root.go`):
   the servers panel runs `flok host install <name> --open` detached (a popup via
   `keys.PopupArgsTitled`, a window before 3.2); the footer names the install for a `no flok`/
   `old flok` host. Only ever write `~/.local/bin/flok` there.
-  `flok last session|window|pane|server` (`internal/cli/last.go` → a `last` request with `Kind`;
+  `flok last session|window|pane|server` (`internal/cli/last.go` → a `last` request with `Kind`
+  and where the client is right now, as the last poll may be a second old;
   `ui/history.go`: `noteFocus` at the end of `refederate` records the front's focus, newest
   first, `lastTarget` walks it scoped like tmux: pane within the window, window within the
   session, session, agent pane and server anywhere, skipping gone sessions; `lastCmd` → `gotoCmd`/`frontCmd`,

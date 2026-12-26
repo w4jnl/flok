@@ -340,6 +340,8 @@ expect "... and the host's own prefix is recorded in its server" '^prefix C-b$' 
 expect "the mapped keys reach beta's tmux (relay)" 'prefix +Tab +run-shell -b .*relay last session' "$(tmux -L e2e-beta list-keys -T prefix)"
 expect "... and gamma's (option)" 'prefix +Tab +set-option -g @flok-request "last session"' "$(tmux -L e2e-gamma list-keys -T prefix)"
 OUT send-keys -t "$SIDEBAR" i
+wait_for 'host beta' 3 || true
+OUT send-keys -t "$SIDEBAR" PageDown   # long values wrap: in 24 rows the prefix may be below the fold
 expect_soon "the info screen names the mirrored prefix" 'C-a there too' capture
 OUT send-keys -t "$SIDEBAR" Escape
 FRONT=$(rt "r['right_pane']")

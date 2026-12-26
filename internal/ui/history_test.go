@@ -8,6 +8,7 @@ import (
 	"github.com/w4jnl/flok/internal/hosts"
 	"github.com/w4jnl/flok/internal/merge"
 	"github.com/w4jnl/flok/internal/remote"
+	"github.com/w4jnl/flok/internal/state"
 )
 
 // The focus history follows the front server's focus across local and remote moves; `last`
@@ -93,5 +94,27 @@ func TestFocusHistoryAcrossServers(t *testing.T) {
 	}
 	if cmd := m.lastCmd("sideways"); cmd != nil || !strings.Contains(m.actionErr, "session, window, pane, agent or server") {
 		t.Fatalf("lastCmd bad kind: %v %q", cmd, m.actionErr)
+	}
+}
+
+// Back right after a switch: the poll still has the place before, the request says where the client is.
+func TestLastRightAfterASwitch(t *testing.T) {
+	m, _ := newTestModel(t)
+	focus := func(sess, win, pane string) merge.Focus {
+		return merge.Focus{Found: true, SessionID: sess, WindowID: win, PaneID: pane}
+	}
+	m.local = merge.Snapshot{Spaces: []agent.Space{{SessionID: "$1"}, {SessionID: "$2"}}, Focus: focus("$2", "@3", "%3")}
+	m.refederate()
+	m.local.Focus = focus("$1", "@1", "%1")
+	m.refederate() // the last poll: in $1, before it $2; the user is in $2 again by now
+	_ = m.runRequest(state.Request{Cmd: "last", Kind: "session", Session: "$2", Window: "@3", Pane: "%3"})
+	if e, ok := m.lastTarget("session"); !ok || e.SessionID != "$1" {
+		t.Fatalf("back leads to %+v %v", e, ok)
+	}
+	m.history = m.history[:1]
+	m.history[0].Host, m.front = "beta", "beta" // a host in front: the local client is not where the keyboard is
+	_ = m.runRequest(state.Request{Cmd: "last", Kind: "session", Session: "$1", Window: "@1", Pane: "%1"})
+	if len(m.history) != 1 {
+		t.Fatalf("the local place was noted under a host: %+v", m.history)
 	}
 }

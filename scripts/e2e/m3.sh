@@ -61,6 +61,12 @@ expect_soon "last session goes back to Alpha" '^Alpha$' IN display -p -t "$CLIEN
 wait_json "$T/state/snapshot.json" "s['focus']['session_name'] == 'Alpha'" 5 || true
 "$BIN" last session
 expect_soon "... and forth to Beta" '^Beta$' IN display -p -t "$CLIENT" '#{client_session}'
+wait_json "$T/state/snapshot.json" "s['focus']['session_name'] == 'Beta'" 5 || true
+IN switch-client -c "$CLIENT" -t Alpha
+wait_json "$T/state/snapshot.json" "s['focus']['session_name'] == 'Alpha'" 5 || true
+IN switch-client -c "$CLIENT" -t Beta; "$BIN" last session   # at once: the sidebar has not seen Beta yet
+expect_soon "last session right after a switch goes back too" '^Alpha$' IN display -p -t "$CLIENT" '#{client_session}'
+IN switch-client -c "$CLIENT" -t "$AGENT2"
 wait_json "$T/state/snapshot.json" "s['focus']['pane_id'] == '$AGENT2'" 5 || true
 IN select-window -t Beta:0
 wait_json "$T/state/snapshot.json" "s['focus']['pane_id'] != '$AGENT2'" 5 || true

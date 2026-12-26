@@ -17,8 +17,9 @@ const historyMax = 64
 // refederate calls it, and refederate runs after every merged poll, every host snapshot and
 // every front change, so tmux's own moves inside the work pane, flok's jumps and server swaps
 // all land here, each entry stamped with its server.
-func (m *Model) noteFocus() {
-	f := m.fed.Focus
+func (m *Model) noteFocus() { m.note(m.fed.Focus) }
+
+func (m *Model) note(f merge.Focus) {
 	if !f.Found || f.PaneID == "" {
 		return
 	}
@@ -124,7 +125,11 @@ func (m *Model) lastCmd(kind string) tea.Cmd {
 	if !ok {
 		// nothing flok saw in this window or session: tmux's own memory of the local server
 		// still knows (moves from before flok started); a host's does not reach us
-		if cur := m.fed.Focus; (kind == "window" || kind == "pane") && cur.Found && cur.Host == "" && m.d.Inner != nil {
+		cur := m.fed.Focus
+		if len(m.history) > 0 {
+			cur = m.history[0]
+		}
+		if (kind == "window" || kind == "pane") && cur.Found && cur.Host == "" && m.d.Inner != nil {
 			inner, sess := m.d.Inner, cur.SessionID
 			return func() tea.Msg {
 				args := []string{"last-window", "-t", sess}
