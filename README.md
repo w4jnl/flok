@@ -34,7 +34,7 @@ weekly digests; flok is the one hook receiver, nt the one writer of the notes.
 
 ## Setup
 
-Current version: 0.14.3 · [release notes](CHANGELOG.md). Needs tmux 2.7 or newer (everything
+Current version: 0.15.0 · [release notes](CHANGELOG.md). Needs tmux 2.7 or newer (everything
 from 3.3) and Claude Code or Copilot CLI; details under [Requirements](#requirements).
 
 1. Install the binary. Homebrew, on macOS or Linux:
@@ -44,7 +44,7 @@ from 3.3) and Claude Code or Copilot CLI; details under [Requirements](#requirem
    Or a prebuilt static binary from the [releases page](https://github.com/w4jnl/flok/releases)
    (Linux and macOS, `amd64` and `arm64`, no Go, no root):
    ```sh
-   ver=0.14.3; os=$(uname -s | tr A-Z a-z); arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+   ver=0.15.0; os=$(uname -s | tr A-Z a-z); arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
    curl -fsSLO "https://github.com/w4jnl/flok/releases/download/v$ver/flok_${ver}_${os}_${arch}.tar.gz"
    curl -fsSLO "https://github.com/w4jnl/flok/releases/download/v$ver/sha256sums.txt"
    shasum -a 256 -c --ignore-missing sha256sums.txt
@@ -227,7 +227,7 @@ What that means in practice:
   `brew upgrade`.
 - Bug reports with a reproduction are welcome; support is best effort.
 
-flok is at 0.14.3 (2026-12-02). [`CHANGELOG.md`](CHANGELOG.md) lists what changed in every
+flok is at 0.15.0 (2026-12-26). [`CHANGELOG.md`](CHANGELOG.md) lists what changed in every
 release, newest first; the same text is on each GitHub release.
 
 ## Credits and license
