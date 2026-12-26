@@ -3,6 +3,7 @@
 // API without opening the app, Mute 1 h silences the agent in the settings the relay filters
 // with; a plain tap opens the pane. The expanded view is the content extension's.
 import Foundation
+import Observation
 import UIKit
 import UserNotifications
 
@@ -14,7 +15,7 @@ enum NotificationAction: String, CaseIterable {
     case mute = "MUTE_1H"
 
     /// What the action types: Enter takes the highlighted choice of a permission prompt (Yes),
-    /// Escape dismisses it (No); a reply is its text, then Enter.
+    /// Escape dismisses it (No); a reply is its text, then Enter, so a permission has none.
     var keys: [String]? {
         switch self {
         case .approve, .reply: ["Enter"]
@@ -40,7 +41,7 @@ enum NotificationCategory: String, CaseIterable {
         case .permission:
             return [UNNotificationAction(identifier: NotificationAction.approve.rawValue, title: "Approve", options: [.authenticationRequired], icon: UNNotificationActionIcon(systemImageName: "checkmark")),
                     UNNotificationAction(identifier: NotificationAction.deny.rawValue, title: "Deny", options: [.authenticationRequired, .destructive], icon: UNNotificationActionIcon(systemImageName: "xmark")),
-                    reply, mute]
+                    mute] // no Reply: Enter after its words would approve what they refuse
         case .question:
             return [reply, mute]
         case .done:
@@ -53,11 +54,28 @@ enum NotificationCategory: String, CaseIterable {
     }
 }
 
+/// The notice for an action that did not go through: nobody looks at the app then, so it has to
+/// come to them.
+enum NotSentNotice {
+    static let prefix = "notsent:"
+
+    static func words(_ push: PushPayload, _ failure: SendFailure) -> (title: String, body: String) {
+        let who = push.agent.isEmpty ? push.pane : push.agent
+        switch failure {
+        case .notSent(let why): return ("Not sent to \(who)", why.prefix(1).uppercased() + why.dropFirst() + ".")
+        case .unconfirmed: return ("Not confirmed by \(who)", "The answer went out, but nothing came back. Look at the agent before you answer again.")
+        }
+    }
+
+    static func identifier(_ key: String) -> String { prefix + key }
+}
+
 @MainActor
+@Observable
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifications()
 
-    var relay: Relay?
+    @ObservationIgnored var relay: Relay?
     private(set) var authorization: UNAuthorizationStatus = .notDetermined
     private(set) var apnsToken: String?
     private(set) var lastError: String?
@@ -143,7 +161,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         let gone: [String] = await withCheckedContinuation { done in
             center.getDeliveredNotifications { list in
                 done.resume(returning: list.compactMap { n in
-                    guard let p = PushPayload(n.request.content.userInfo) else { return nil }
+                    guard let p = PushPayload(n.request.content.userInfo), !n.request.identifier.hasPrefix(NotSentNotice.prefix) else { return nil }
                     if let judged, !judged.contains(p.instance) { return nil }
                     return waiting.contains(p.key) ? nil : n.request.identifier
                 })
@@ -162,8 +180,26 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Tells the user that a lock-screen action did not reach the agent; a tap opens it.
+    private func tellNotSent(_ push: PushPayload, _ failure: SendFailure) async {
+        let c = UNMutableNotificationContent()
+        (c.title, c.body) = NotSentNotice.words(push, failure)
+        c.subtitle = push.place
+        c.sound = .default
+        c.interruptionLevel = push.wantsYou ? .timeSensitive : .active
+        c.threadIdentifier = push.instance
+        c.userInfo = ["instance": push.instance, "pane": push.pane, "agent": push.agent, "host": push.host, "session": push.session, "kind": push.kind, "reason": push.reason]
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: NotSentNotice.identifier(push.key), content: c, trigger: nil))
+    }
+
+    /// The agent is on screen: its notice has done its work.
+    func opened(_ t: Target) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [NotSentNotice.identifier(t.instance + ":" + t.pane)])
+    }
+
     func perform(action: String, push: PushPayload?, text: String? = nil) async {
         guard let push, let relay else { return }
+        relay.settings.rereadKeychain() // the push may have started the app before the first unlock
         let target = Target(instance: push.instance, pane: push.pane)
         switch NotificationAction(rawValue: action) {
         case .approve, .deny, .reply:
@@ -171,10 +207,14 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             let typed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if action == NotificationAction.reply.rawValue && typed.isEmpty { return }
             do {
-                try await relay.answer(target, text: typed.isEmpty ? nil : typed, keys: keys)
+                try await relay.answer(target, text: typed.isEmpty ? nil : typed, keys: keys, expect: push.expect)
                 try? await relay.markSeen(target) // answering is looking at it
             } catch {
-                lastError = error.localizedDescription
+                let failure = SendFailure(error)
+                if !typed.isEmpty, relay.drafts[target].isBlank { // the words wait in the agent's reply field
+                    relay.drafts[target] = Draft(text: typed, began: push.expect, failure: failure)
+                }
+                await tellNotSent(push, failure)
             }
         case .seen:
             do { try await relay.markSeen(target) } catch { lastError = error.localizedDescription }
@@ -182,6 +222,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             guard !push.agent.isEmpty else { return }
             await relay.updatePrefsNow { $0.mute(instance: push.instance, host: push.host, agent: push.agent, until: .now.addingTimeInterval(3600)) }
         case nil: // the notification itself, or Open
+            relay.remember(push.agent, for: target)
             relay.pendingOpen = target
         }
     }

@@ -26,6 +26,7 @@ final class LockGate {
     private static let rememberedKey = "lockBackgroundedAt"
     private var reuse: TimeInterval = 0
     private var window: UIWindow?
+    private weak var keyBefore: UIWindow? // the app's own window, which gets the keyboard back
 
     /// The enrolled biometry, for labels; Face ID on most phones.
     var biometry: LABiometryType {
@@ -82,6 +83,27 @@ final class LockGate {
             break
         }
         show(locked || covered)
+        if locked { seal() }
+    }
+
+    /// Locked, not merely covered: a keyboard left up would float above the cover and type into
+    /// the field under it, and VoiceOver would read what is behind. The cover takes both.
+    private func seal() {
+        guard let window, let scene = window.windowScene, !window.isKeyWindow else { return }
+        for w in scene.windows where w !== window {
+            if w.isKeyWindow { keyBefore = w }
+            w.endEditing(true)
+            w.accessibilityElementsHidden = true
+        }
+        window.accessibilityViewIsModal = true
+        window.makeKey()
+        UIAccessibility.post(notification: .screenChanged, argument: window)
+    }
+
+    private func unseal() {
+        for w in window?.windowScene?.windows ?? [] where w !== window { w.accessibilityElementsHidden = false }
+        keyBefore?.makeKey()
+        keyBefore = nil
     }
 
     /// Asks the owner; on success the cover comes down.
@@ -117,6 +139,7 @@ final class LockGate {
             w.isHidden = false
             window = w
         } else {
+            unseal()
             window?.isHidden = true
             window = nil
         }

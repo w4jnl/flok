@@ -2,7 +2,9 @@
 // what the user does (answer, seen, device registration). Everything runs on the main actor;
 // the socket's awaits suspend, nothing blocks.
 import Foundation
+import Network
 import Observation
+import OSLog
 import UIKit
 import UserNotifications
 
@@ -48,8 +50,8 @@ final class Relay {
     enum State: Equatable {
         case off, connecting, connected
         case failed(String)
-        /// The relay no longer knows this phone's key (flok phone forget there): pairing again is
-        /// the way back, not a retry.
+        /// The relay does not take this phone's key (flok phone forget there, or a wrong device
+        /// token): pairing again is the way back, not a retry.
         case forgotten
 
         var label: String {
@@ -58,7 +60,7 @@ final class Relay {
             case .connecting: "connecting"
             case .connected: "connected"
             case .failed(let why): why
-            case .forgotten: "this phone was forgotten on the relay: pair it again"
+            case .forgotten: "no longer paired"
             }
         }
     }
@@ -72,6 +74,17 @@ final class Relay {
     private(set) var screens: [Target: String] = [:]
     /// Each watched agent's feed: nil until the instance said anything about it.
     private(set) var feeds: [Target: FeedState] = [:]
+    /// What the user is writing, per agent.
+    let drafts = Drafts()
+    /// Whether what is shown is the present: false once the connection has been away for more
+    /// than a moment, and the views dim and stop their clocks.
+    private(set) var live = false
+    /// When the relay was last heard from (a frame, a pong): how old the picture is.
+    private(set) var heardAt: Date?
+    /// Whether the relay has sent its list since the app started or was paired.
+    private(set) var listed = false
+    /// The last known name of every agent seen, for one that is gone.
+    @ObservationIgnored private(set) var names: [Target: String] = [:]
     /// Set by a notification tap: the view navigates there and clears it.
     var pendingOpen: Target?
     /// The last failure to hand the notification settings to the relay; nil once they got there.
@@ -79,7 +92,10 @@ final class Relay {
     private var prefsSync: Task<Void, Never>?
     private var muteExpiry: Task<Void, Never>?
 
-    private var session: URLSession
+    private let socket: URLSession
+    private let http: URLSession
+    private let log = Logger(subsystem: "nl.w4j.flok", category: "relay")
+    private var network: Task<Void, Never>?
     private var task: URLSessionWebSocketTask?
     private var generation = 0
     private var attempt = 0
@@ -88,10 +104,16 @@ final class Relay {
 
     init(settings: Settings) {
         self.settings = settings
-        let cfg = URLSessionConfiguration.default
-        cfg.waitsForConnectivity = true
-        cfg.timeoutIntervalForRequest = 20
-        session = URLSession(configuration: cfg)
+        let ws = URLSessionConfiguration.default
+        ws.timeoutIntervalForRequest = 20
+        socket = URLSession(configuration: ws)
+        // Never waitsForConnectivity here: a key tapped in a tunnel would sit in the session and
+        // be typed minutes later into whatever the agent shows by then. Offline fails at once.
+        let calls = URLSessionConfiguration.default
+        calls.waitsForConnectivity = false
+        calls.timeoutIntervalForRequest = 20
+        calls.timeoutIntervalForResource = 90
+        http = URLSession(configuration: calls)
     }
 
     var totalUnseen: Int { instances.reduce(0) { $0 + $1.unseen } }
@@ -102,6 +124,11 @@ final class Relay {
         return (inst, a)
     }
 
+    func presence(_ t: Target) -> Presence { Presence.of(t, in: instances, heard: listed) }
+    /// Whether an agent's state is what it is now: the relay, its instance and its host are there.
+    func isLive(_ inst: InstanceState, _ a: Agent) -> Bool { live && inst.online && a.stale != true }
+    func remember(_ name: String, for t: Target) { if !name.isEmpty { names[t] = name } }
+
     // MARK: connection
 
     /// Starts (or restarts) the live stream.
@@ -109,12 +136,18 @@ final class Relay {
         disconnect()
         guard settings.isConfigured, let base = settings.baseURL else {
             state = .off
+            live = false
             return
         }
         generation += 1
         let gen = generation
         state = .connecting
         Task { await run(gen: gen, base: base) }
+        Task { // a reconnect that takes longer than a moment: the picture is old by now
+            try? await Task.sleep(for: .seconds(2))
+            if generation == gen, state != .connected { live = false }
+        }
+        watchNetwork()
     }
 
     func disconnect() {
@@ -125,20 +158,52 @@ final class Relay {
         task = nil
     }
 
+    /// The network is back (or another one took over) while a retry waits: try at once.
+    private func watchNetwork() {
+        guard network == nil else { return }
+        network = Task { [weak self] in
+            for await path in NWPathMonitor() {
+                guard let self else { return }
+                if path.status == .satisfied, case .failed = self.state { self.connect() }
+            }
+        }
+    }
+
+    /// How often the socket is pinged, and how long an answer may take before it counts as dead.
+    private static let pingEvery: Duration = .seconds(20)
+    private static let pongWithin: Duration = .seconds(10)
+
+    /// Pings, and drops a socket that no longer answers: after a network switch it stays open and
+    /// silent for minutes. Dropping it makes receive throw, and the loop below reconnects.
+    private func keepAlive(_ ws: URLSessionWebSocketTask, gen: Int) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: Self.pingEvery)
+            guard !Task.isCancelled, generation == gen else { return }
+            let sent = Date.now
+            ws.sendPing { [weak self] error in
+                Task { @MainActor in
+                    guard let self, self.generation == gen else { return }
+                    if error == nil { self.heardAt = .now } else { ws.cancel(with: .abnormalClosure, reason: nil) }
+                }
+            }
+            try? await Task.sleep(for: Self.pongWithin)
+            guard !Task.isCancelled, generation == gen else { return }
+            if (heardAt ?? .distantPast) < sent {
+                log.notice("no answer to a ping: reconnecting")
+                ws.cancel(with: .abnormalClosure, reason: nil)
+                return
+            }
+        }
+    }
+
     private func run(gen: Int, base: URL) async {
         var req = URLRequest(url: RelayURL.websocket(base))
         req.setValue("Bearer \(settings.deviceToken)", forHTTPHeaderField: "Authorization")
-        let ws = session.webSocketTask(with: req)
+        let ws = socket.webSocketTask(with: req)
         ws.maximumMessageSize = 16 << 20
         task = ws
         ws.resume()
-        let pinger = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(20))
-                guard !Task.isCancelled, let self, self.generation == gen else { return }
-                ws.sendPing { _ in }
-            }
-        }
+        let pinger = Task { [weak self] in await self?.keepAlive(ws, gen: gen) }
         defer { pinger.cancel() }
         var failure = "connection closed"
         var forgotten = false
@@ -152,32 +217,39 @@ final class Relay {
                 case .string(let s): data = Data(s.utf8)
                 @unknown default: continue
                 }
+                heardAt = .now
                 if state != .connected {
                     state = .connected
+                    live = true
                     attempt = 0
                     for t in subscriptions { send(SubscribeFrame(instance: t.instance, pane: t.pane, on: true)) }
                 }
-                if let frame = try? Wire.decoder.decode(Frame.self, from: data) {
-                    handle(frame)
+                do {
+                    handle(try Wire.decoder.decode(Frame.self, from: data))
+                } catch { // a relay newer or older than this app: said, not swallowed; the type only, never the content
+                    log.error("a frame of \(data.count) bytes cannot be read: \(Self.describe(error), privacy: .public)")
                 }
             }
         } catch {
             let status = (ws.response as? HTTPURLResponse)?.statusCode
             let reason = ws.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? ""
-            if let status, status == 401 || status == 403, settings.pairedPhoneID != nil {
-                forgotten = true // a paired key the relay refuses: forgotten there
-            } else if let status, status == 401 || status == 403 {
-                failure = "the relay refused the token: it needs one of its device_tokens, or pair this phone (an instance's [link] token is a different one)"
+            if let status, status == 401 || status == 403 {
+                forgotten = true // the relay does not take the key: forgotten there, or never one of its own
             } else if ws.closeCode == .policyViolation, reason.hasPrefix("forgotten") {
                 forgotten = true // closed under us by flok phone forget
             } else if let status, status != 101 {
                 failure = "relay answered \(status)"
+            } else if let e = error as? URLError, e.code == .cannotConnectToHost || e.code == .cannotFindHost || e.code == .timedOut {
+                failure = "the relay cannot be reached"
+            } else if (error as? URLError)?.code == .notConnectedToInternet {
+                failure = "no network"
             } else {
-                failure = (error as? URLError)?.localizedDescription ?? error.localizedDescription
+                failure = error.localizedDescription
             }
         }
         guard generation == gen else { return }
         task = nil
+        live = false
         if forgotten { // no retry: the key is gone for good, the Pair button starts over
             state = .forgotten
             return
@@ -192,14 +264,30 @@ final class Relay {
         }
     }
 
-    private func handle(_ f: Frame) {
+    /// Where decoding stopped, without the value it stopped at.
+    nonisolated static func describe(_ error: Error) -> String {
+        func path(_ c: DecodingError.Context) -> String { c.codingPath.map(\.stringValue).joined(separator: ".") }
+        switch error {
+        case DecodingError.typeMismatch(let t, let c): return "not a \(t) at \(path(c))"
+        case DecodingError.valueNotFound(let t, let c): return "no \(t) at \(path(c))"
+        case DecodingError.keyNotFound(let k, let c): return "no \(k.stringValue) in \(path(c))"
+        case DecodingError.dataCorrupted(let c): return "not readable at \(path(c))"
+        default: return "not readable"
+        }
+    }
+
+    /// Takes one frame of the stream (internal for the tests).
+    func handle(_ f: Frame) {
         switch f.type {
         case "instances":
+            listed = true
             instances = (f.instances ?? []).sorted { $0.name < $1.name }
             if let t = f.tenantInfo { settings.pairedTenant = t.name } // renamed on the relay since the pairing
+            instances.forEach(noteNames)
             updateBadge()
         case "instance":
             guard let inst = f.inst else { return }
+            noteNames(inst)
             if inst.gone == true { // forgotten on the relay: its agents go with it
                 instances.removeAll { $0.name == inst.name }
                 events.removeAll { $0.instance == inst.name }
@@ -226,6 +314,10 @@ final class Relay {
         default:
             break
         }
+    }
+
+    private func noteNames(_ inst: InstanceState) {
+        for a in inst.agents { remember(a.name, for: Target(instance: inst.name, pane: a.paneRef)) }
     }
 
     private func send<T: Encodable>(_ v: T) {
@@ -289,15 +381,36 @@ final class Relay {
 
     private func call(_ method: String, _ path: String, body: Data? = nil) async throws {
         guard let api = RelayAPI(relayURL: settings.relayURL, token: settings.deviceToken) else { throw RelayError.notConfigured }
-        try await api.send(method, path, body: body, session: session)
+        try await api.send(method, path, body: body, session: http)
     }
 
     /// Types into an agent pane: text first, then the keys; files are saved on the agent's
-    /// machine and their paths typed after the text. The relay waits for the instance to
-    /// confirm, so a thrown error means it did not happen.
-    func answer(_ t: Target, text: String? = nil, keys: [String]? = nil, files: [AttachedFile] = [], form: FormAnswerBody? = nil) async throws {
-        try await post("/api/answer", AnswerBody(instance: t.instance, pane: t.pane, text: text?.isEmpty == false ? text : nil, keys: keys?.isEmpty == false ? keys : nil,
-                                                 files: files.isEmpty ? nil : files, form: form))
+    /// machine and their paths typed after the text. `expect` is what the user saw, and the
+    /// instance refuses the answer when the agent moved on. The relay waits for the instance to
+    /// confirm, so a thrown error means it did not happen (SendFailure tells the exception).
+    func answer(_ t: Target, text: String? = nil, keys: [String]? = nil, files: [AttachedFile] = [], form: FormAnswerBody? = nil,
+                expect: AnswerExpect?, force: Bool = false) async throws {
+        guard let api = RelayAPI(relayURL: settings.relayURL, token: settings.deviceToken) else { throw RelayError.notConfigured }
+        try await api.answer(AnswerBody(instance: t.instance, pane: t.pane, text: text, keys: keys, files: files, form: form, expect: expect, force: force), session: http)
+    }
+
+    /// Sends an agent's draft, Enter after it; the draft goes only when it arrived, and keeps the
+    /// reason when it did not. True when it arrived.
+    @discardableResult
+    func sendDraft(_ t: Target, expect: AnswerExpect?, force: Bool = false) async -> Bool {
+        let d = drafts[t]
+        guard d.hasContent, !d.sending else { return false }
+        drafts[t].sending = true
+        drafts[t].failure = nil
+        do {
+            try await answer(t, text: d.text, keys: ["Enter"], files: d.files, expect: expect, force: force)
+            drafts[t].arrived(text: d.text, files: d.files)
+            return true
+        } catch {
+            drafts[t].sending = false
+            drafts[t].failure = SendFailure(error)
+            return false
+        }
     }
 
     func markSeen(_ t: Target) async throws {
@@ -311,6 +424,7 @@ final class Relay {
     func pair(relay: String, code: String) async throws -> PairedPhone {
         guard let base = RelayURL.base(relay) else { throw RelayError.notConfigured }
         let r = try await RelayAPI.pair(relay: base, code: code, name: UIDevice.current.name)
+        startOver()
         settings.relayURL = base.absoluteString
         settings.deviceToken = r.token
         settings.pairedPhoneID = r.phone.id
@@ -320,6 +434,31 @@ final class Relay {
         connect()
         Task { await Notifications.shared.registerIfNeeded() }
         return r.phone
+    }
+
+    /// Signs in with one of the relay's own device tokens, for a relay without pairing.
+    func useToken(relay: String, token: String) {
+        startOver()
+        settings.relayURL = relay
+        settings.deviceToken = token
+        settings.pairedPhoneID = nil
+        settings.pairedPhoneName = nil
+        settings.pairedTenant = nil
+        settings.registered = nil
+        connect()
+        Task { await Notifications.shared.registerIfNeeded() }
+    }
+
+    /// Another relay, or another key: nothing of the last one's agents stays on screen.
+    private func startOver() {
+        instances = []
+        events = []
+        screens = [:]
+        feeds = [:]
+        names = [:]
+        heardAt = nil
+        listed = false
+        drafts.removeAll()
     }
 
     // MARK: a flok joining
@@ -431,7 +570,7 @@ final class Relay {
         guard let base = settings.baseURL, !settings.deviceToken.isEmpty else { return }
         var req = URLRequest(url: RelayURL.api(base, "/api/instances"))
         req.setValue("Bearer \(settings.deviceToken)", forHTTPHeaderField: "Authorization")
-        if let (data, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+        if let (data, resp) = try? await http.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
            let f = try? Wire.decoder.decode(Frame.self, from: data) {
             handle(f)
         }

@@ -22,6 +22,7 @@ struct FlokApp: App {
             switch now {
             case .active:
                 Settings.shared.rereadKeychain() // a start before the first unlock did not get the token
+                Keychain.keepProbe()
                 Relay.shared.connect()
                 Relay.shared.expireMutes()
                 Task { await Notifications.shared.refreshAuthorization() }
