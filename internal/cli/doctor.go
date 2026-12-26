@@ -32,6 +32,13 @@ func runDoctor(cfg config.Config) int {
 	var out []check
 	add := func(level, format string, a ...any) { out = append(out, check{level, fmt.Sprintf(format, a...)}) }
 
+	for _, w := range cfg.Warnings { // a file that does not parse, keys flok does not know, values it cannot use
+		add("warn", "%s", w)
+	}
+	if fi, err := os.Stat(config.ConfigFile()); err == nil && fi.Mode().Perm()&0o077 != 0 && (cfg.Link.Token != "" || cfg.Link.Admin != "" || cfg.Notify.Token != "") {
+		add("warn", "%s holds a token and others on this machine can read it: chmod 600 it", config.ConfigFile())
+	}
+
 	// tmux: flok runs on 2.7 (RHEL 8) and newer; 3.3 has everything, older versions lose the
 	// features listed by tmux.Features.Degraded (RHEL 9 ships 3.2a)
 	ver := tmux.DetectVersion("")

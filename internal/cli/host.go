@@ -57,7 +57,7 @@ const hostUsage = `usage: flok host <command>
   next | prev | last
               rotate the front through local and the enabled hosts, or go back to the
               previous one (prefix N / P / O)
-  menu        a tmux menu of the servers over the work pane (prefix S; tmux 3.0+)
+  menu        a tmux menu of the servers over the work pane (prefix @; tmux 3.0+)
   install <name> [--from <file>] [--version <v>] [--hooks] [--open] [--wait]
               put flok on the host, or upgrade it, from here over the same ssh: it lands in
               ~/.local/bin/flok there, which [hosts] remote_path already covers, so nothing on

@@ -686,10 +686,17 @@ func Down(cfg config.Config) error {
 	forgetOuterSocket(inner)
 	remote.CloseMasters(cfg.Hosts, config.StateDir())
 	_ = remote.RestoreLocalKeys(inner, config.StateDir())
-	if err != nil && strings.Contains(err.Error(), "no server running") {
+	if err != nil && noServer(err.Error()) {
 		return nil
 	}
 	return err
+}
+
+// noServer reads tmux's two ways of saying that nothing listens on the socket: a server that went,
+// and a socket that was never made since the machine started. Nothing to stop is not a failure.
+func noServer(msg string) bool {
+	return strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "error connecting to") && (strings.Contains(msg, "No such file or directory") || strings.Contains(msg, "Connection refused"))
 }
 
 // SetTerminalFocus records whether the terminal window showing the outer client is focused
