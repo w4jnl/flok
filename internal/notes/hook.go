@@ -56,21 +56,31 @@ var Spawn = func(session, nt string) error {
 // Finish is the worker: it fills the git state the journal lacks (branch and head once, the
 // head again at the end), imports the record with nt, and records the outcome; a failure is
 // logged once per session, and the next import carries everything again. It also sweeps old
-// journals.
+// journals. git runs before the journal's lock is taken: the hook waits for that lock, and a
+// repository on a mount that hangs must not hold up the agent.
 func Finish(stateDir, session, nt string, now time.Time, logf func(string, ...any)) {
 	Prune(stateDir, now)
-	j, err := Update(stateDir, session, func(j *Journal) bool {
-		r := &j.Record
-		if r.Created.IsZero() {
+	j, err := Load(stateDir, session)
+	if err != nil || j.Record.Created.IsZero() {
+		return
+	}
+	needsHead := func(j *Journal) bool { return !j.Record.Ended.IsZero() && !j.HeadAtEnd }
+	probed := !j.GitProbed || needsHead(&j)
+	var branch, head string
+	if probed {
+		branch, head = gitState(j.Record.Cwd)
+	}
+	j, err = Update(stateDir, session, func(j *Journal) bool {
+		if !probed {
 			return false
 		}
-		changed := false
+		r, changed := &j.Record, false
 		if !j.GitProbed {
-			r.Branch, r.Head = gitState(r.Cwd)
+			r.Branch, r.Head = branch, head
 			j.GitProbed, changed = true, true
 		}
-		if !r.Ended.IsZero() && !j.HeadAtEnd {
-			if _, head := gitState(r.Cwd); head != "" {
+		if needsHead(j) {
+			if head != "" {
 				r.Head = head
 			}
 			j.HeadAtEnd, changed = true, true
