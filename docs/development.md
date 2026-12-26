@@ -2,6 +2,9 @@
 
 [‹ README](../README.md)
 
+The rules are in [CLAUDE.md](../CLAUDE.md); how the parts work inside is in
+[architecture.md](architecture.md).
+
 ```sh
 make build             # bin/flok with the version stamped from git describe
 make test              # unit tests
