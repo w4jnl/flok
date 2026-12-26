@@ -18,9 +18,9 @@ type Set struct {
 	Problems  []string
 }
 
-// Load reads bundled manifests, then herdr's cache (optional), then the user's override dir;
-// each later source replaces a manifest of the same id wholesale.
-func Load(userDir string, herdrCache bool) *Set {
+// Load reads the bundled manifests, then the user's override dir, which replaces a manifest of the
+// same id wholesale.
+func Load(userDir string) *Set {
 	s := &Set{manifests: map[string]*Manifest{}}
 	entries, _ := bundled.ReadDir("manifests")
 	for _, e := range entries {
@@ -28,14 +28,6 @@ func Load(userDir string, herdrCache bool) *Set {
 		if err == nil {
 			s.add(string(data), "bundled "+e.Name())
 		}
-	}
-	if herdrCache {
-		home, _ := os.UserHomeDir()
-		dir := filepath.Join(home, ".local", "state", "herdr", "agent-detection", "remote")
-		if v := os.Getenv("XDG_STATE_HOME"); v != "" {
-			dir = filepath.Join(v, "herdr", "agent-detection", "remote")
-		}
-		s.addDir(dir, "herdr cache")
 	}
 	if userDir != "" {
 		s.addDir(userDir, "override")

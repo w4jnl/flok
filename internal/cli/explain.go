@@ -14,7 +14,7 @@ import (
 // runExplain shows which screen rules match a pane: `explain [pane-id ...]` (default: all agent panes).
 func runExplain(cfg config.Config, args []string) int {
 	d := sidebarDeps(cfg)
-	set := rules.Load(cfg.Agents.ManifestDir, cfg.Agents.UseHerdrCache)
+	set := rules.Load(cfg.Agents.ManifestDir)
 	for _, p := range set.Problems {
 		fmt.Fprintln(os.Stderr, "manifest:", p)
 	}

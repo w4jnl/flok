@@ -531,14 +531,10 @@ func (b *menuBar) blinkLoop() {
 }
 
 // animate advances the spinner while an agent is working, in step with the sidebar's spinner
-// ([sidebar] spinner_ms, 250 ms) unless [bar] animate_ms says otherwise. Every frame redraws the
-// status item (AppKit lays the menu bar out again), so a slower interval saves CPU.
+// ([sidebar] spinner_ms, 250 ms). Every frame redraws the status item (AppKit lays the menu bar out
+// again), so a slower spinner saves CPU.
 func (b *menuBar) animate() {
-	cfg := b.config()
-	ms := cfg.Bar.AnimateMs
-	if ms < 100 {
-		ms = cfg.Sidebar.SpinnerMs
-	}
+	ms := b.config().Sidebar.SpinnerMs
 	if ms < 100 {
 		ms = 250
 	}

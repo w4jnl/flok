@@ -179,8 +179,8 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   first (`flok host …`, `flok goto`, `runRequest`).
 - `internal/rules` is a port of herdr's manifest engine. Manifests under `manifests/*.toml` are
   embedded and **copied verbatim from herdr under Apache-2.0** (see `NOTICE`); edit only the
-  attribution header, otherwise drop a newer herdr file in. Load order is bundled → herdr cache
-  (opt-in) → `~/.config/flok/agents/`, later replacing earlier by id. `testdata/*.txt` are
+  attribution header, otherwise drop a newer herdr file in. Load order is bundled →
+  `~/.config/flok/agents/`, later replacing earlier by id. `testdata/*.txt` are
   captured screens; `TestClaudeFixtures` pins which rule id wins for each. `flok explain` runs
   `Manifest.Explain` on live panes for debugging.
 - `internal/poller` is the state pipeline without the rendering: the tmux poll, the registry and

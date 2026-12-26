@@ -99,7 +99,6 @@ stale_working_min = 30      # a row paused for background work looks idle by des
 [agents]
 enabled = ["claude", "copilot"]
 manifest_dir = "~/.config/flok/agents"   # per-agent TOML overrides of the bundled manifests
-use_herdr_cache = false     # also read herdr's own manifest cache when herdr is installed
 screen_rules = "auto"       # auto | always | never
 
 [keys]
@@ -134,8 +133,6 @@ error = ""
 [bar]                       # macOS menu bar companion, started by `flok up` (ignored on Linux)
 enabled = false
 animate = true              # spin ◐◓◑◒ in the menu bar while an agent works
-animate_ms = 0              # frame interval; 0 = the sidebar's spinner_ms (250, 4 fps); every frame
-                            # redraws the status item, 500 halves that CPU
 color = true                # icon teal while an agent works, icon and badge orange while one waits on
                             # you; the spinner stays in the menu bar colour (state palette; no extra CPU)
 icon_size = 18              # icon height in points (16 is the usual size)

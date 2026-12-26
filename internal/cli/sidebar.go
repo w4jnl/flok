@@ -41,7 +41,7 @@ func sidebarDeps(cfg config.Config) ui.Deps {
 		}
 	}
 	if cfg.Agents.ScreenRules != "never" {
-		d.Rules = rules.Load(cfg.Agents.ManifestDir, cfg.Agents.UseHerdrCache)
+		d.Rules = rules.Load(cfg.Agents.ManifestDir)
 	}
 	if o := tmux.FromEnv(); o != nil && os.Getenv("FLOK_OUTER") != "" {
 		d.Outer = o.SetVersion(ver)

@@ -5,7 +5,7 @@ LDFLAGS := -s -w -X github.com/w4jnl/flok/internal/cli.Version=$(VERSION)
 
 UNAME := $(shell uname -s)
 
-.PHONY: build build-bar bundle-bar relay relay-image ios-project ios-build ios-test ios-screens ios-device ios-testflight icons install test vet e2e run-status
+.PHONY: build build-bar relay relay-image ios-project ios-build ios-test ios-screens ios-device ios-testflight icons install test vet e2e run-status
 
 build:
 	CGO_ENABLED=0 go build -ldflags '$(LDFLAGS)' -o bin/$(BIN) ./cmd/$(BIN)
@@ -66,14 +66,6 @@ ios-testflight: ios-project
 # The menu bar companion is the only cgo binary (fyne.io/systray), macOS only.
 build-bar:
 	CGO_ENABLED=1 go build -ldflags '$(LDFLAGS) -X main.version=$(VERSION)' -o bin/$(BIN)-bar ./cmd/$(BIN)-bar
-
-# Optional .app wrapper for the bar (LSUIElement, ad-hoc signed); `flok up` runs the bare binary.
-bundle-bar: build-bar
-	rm -rf dist/$(BIN)-bar.app
-	mkdir -p dist/$(BIN)-bar.app/Contents/MacOS
-	cp assets/$(BIN)-bar-Info.plist dist/$(BIN)-bar.app/Contents/Info.plist
-	cp bin/$(BIN)-bar dist/$(BIN)-bar.app/Contents/MacOS/
-	codesign --force --sign - dist/$(BIN)-bar.app
 
 icons:
 	go run ./assets/icons/gen assets/icons app/ios/FlokNotificationService/Tiles

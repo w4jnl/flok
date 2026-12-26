@@ -44,10 +44,9 @@ type Sidebar struct {
 }
 
 type Agents struct {
-	Enabled       []string `toml:"enabled"`
-	ManifestDir   string   `toml:"manifest_dir"`
-	UseHerdrCache bool     `toml:"use_herdr_cache"`
-	ScreenRules   string   `toml:"screen_rules"`
+	Enabled     []string `toml:"enabled"`
+	ManifestDir string   `toml:"manifest_dir"`
+	ScreenRules string   `toml:"screen_rules"`
 }
 
 type Keys struct {
@@ -97,17 +96,16 @@ type KeepAwake struct {
 
 // Bar configures the optional macOS menu bar companion (flok-bar).
 type Bar struct {
-	Enabled   bool   `toml:"enabled"`
-	Animate   bool   `toml:"animate"`
-	Badge     bool   `toml:"badge"`
-	Focus     string `toml:"focus"` // auto | aerospace | applescript | none | custom command
-	App       string `toml:"app"`   // overrides the terminal recorded by `flok up` (TERM_PROGRAM value)
-	MaxRows   int    `toml:"max_rows"`
-	Editor    string `toml:"editor"`     // "nvim": Edit config opens it in a new tmux window; "" = macOS `open`
-	AnimateMs int    `toml:"animate_ms"` // spinner frame interval; 0 follows [sidebar] spinner_ms; every frame redraws the status item
-	Color     bool   `toml:"color"`      // colour the icon by state and the badge in the menu bar (state palette)
-	IconSize  int    `toml:"icon_size"`  // menu bar icon height in points (systray's default is 16)
-	Blink     bool   `toml:"blink"`      // alternate outline and solid icon every ~1.15 s while an agent waits, until the terminal is focused
+	Enabled  bool   `toml:"enabled"`
+	Animate  bool   `toml:"animate"`
+	Badge    bool   `toml:"badge"`
+	Focus    string `toml:"focus"` // auto | aerospace | applescript | none | custom command
+	App      string `toml:"app"`   // overrides the terminal recorded by `flok up` (TERM_PROGRAM value)
+	MaxRows  int    `toml:"max_rows"`
+	Editor   string `toml:"editor"`    // "nvim": Edit config opens it in a new tmux window; "" = macOS `open`
+	Color    bool   `toml:"color"`     // colour the icon by state and the badge in the menu bar (state palette)
+	IconSize int    `toml:"icon_size"` // menu bar icon height in points (systray's default is 16)
+	Blink    bool   `toml:"blink"`     // alternate outline and solid icon every ~1.15 s while an agent waits, until the terminal is focused
 }
 
 // Hosts holds the defaults for reaching remote tmux servers over ssh. The hosts themselves live
@@ -237,7 +235,7 @@ func Default() Config {
 		Keys:    Keys{Tables: []string{"prefix", "root", "copy-mode-vi"}, Bind: "missing"},
 		Sounds: Sounds{Enabled: true, Player: "hook", Bell: "auto", Volume: 0.6, MinIntervalMs: 750,
 			Done: "", Blocked: "", Error: ""}, // empty = the bundled herdr sounds (done.wav / request.wav)
-		Bar: Bar{Enabled: false, Animate: true, Badge: true, Focus: "auto", MaxRows: 16, AnimateMs: 0, Color: true, IconSize: 18, Blink: true},
+		Bar: Bar{Enabled: false, Animate: true, Badge: true, Focus: "auto", MaxRows: 16, Color: true, IconSize: 18, Blink: true},
 		Hosts: Hosts{SSH: "ssh", ConnectTimeoutS: 10, BackoffMaxS: 30, Multiplex: true, ServeCommand: "flok serve --stdio",
 			RemotePath: "/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/opt/local/bin", Session: "main", Keys: true, Prefix: true},
 		Theme: Theme{Mode: "auto",

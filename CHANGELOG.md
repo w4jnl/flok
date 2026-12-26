@@ -62,6 +62,8 @@ updates this file first. Dates are the tag dates.
   `flok toggle`, `hide`, `focus` and `reload` say when no sidebar runs.
 - A permission request for a very large file shows as blocked. A slow git repository no longer
   holds up the agent's hooks.
+- Two settings are gone: `[bar] animate_ms` (the menu bar follows the sidebar's `spinner_ms`) and
+  `[agents] use_herdr_cache`. A config.toml that still has one works; `flok doctor` names it.
 
 **Menu bar**
 

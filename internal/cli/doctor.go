@@ -243,7 +243,7 @@ func runDoctor(cfg config.Config) int {
 		os.Remove(f.Name())
 		add("ok", "state dir %s", dir)
 	}
-	set := rules.Load(cfg.Agents.ManifestDir, cfg.Agents.UseHerdrCache)
+	set := rules.Load(cfg.Agents.ManifestDir)
 	add("ok", "detection manifests: %s", strings.Join(set.IDs(), ", "))
 	for _, p := range set.Problems {
 		add("warn", "manifest: %s", p)
