@@ -106,11 +106,24 @@ final class Settings {
         case .found(let t):
             keychainRead = true
             if deviceToken.isEmpty { deviceToken = t }
+            rereadDefaults()
         case .missing:
             keychainRead = true
         case .locked:
             break
         }
+    }
+
+    /// The preferences are as unreadable as the keychain before the first unlock, and came out
+    /// empty: what the relay needs to know this phone by is read again.
+    private func rereadDefaults() {
+        if relayURL.isEmpty, let url = defaults.string(forKey: "relayURL") ?? Keychain.get("relayURL") { relayURL = url }
+        if registered == nil, let r = defaults.string(forKey: "registered") { registered = r }
+        if pairedPhoneID == nil, let id = defaults.string(forKey: "pairedPhoneID") { pairedPhoneID = id }
+        if pairedPhoneName == nil, let n = defaults.string(forKey: "pairedPhoneName") { pairedPhoneName = n }
+        if pairedTenant == nil, let t = defaults.string(forKey: "pairedTenant") { pairedTenant = t }
+        if notificationPrefs == NotificationPrefs(), let d = defaults.data(forKey: "notificationPrefs"),
+           let p = try? JSONDecoder().decode(NotificationPrefs.self, from: d) { notificationPrefs = p }
     }
 
     /// The switch as last set for this agent, nil when never touched.

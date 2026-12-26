@@ -44,6 +44,23 @@ enum ScreenLines {
         return String(before)
     }
 
+    /// The text with its symbols as text: a character iOS would draw as a coloured emoji though
+    /// Unicode says text by default (Claude's ⏺, ⏸, ✳, ⚠) gets the text variation selector. One
+    /// that is an emoji by default (✅) stays one, as in the terminal.
+    static func asText(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: isTextSymbol) else { return text }
+        var out = ""
+        for ch in text {
+            out.append(ch)
+            if ch.unicodeScalars.count == 1, let s = ch.unicodeScalars.first, isTextSymbol(s) { out.unicodeScalars.append("\u{FE0E}") }
+        }
+        return out
+    }
+
+    private static func isTextSymbol(_ s: Unicode.Scalar) -> Bool {
+        s.value > 0xFF && s.properties.isEmoji && !s.properties.isEmojiPresentation
+    }
+
     /// The kind of one line. A box edge like `┌────┐` is boxed (it belongs with its rows), a
     /// bare divider like `────` or `── name ─` is a rule, a single `│` or `|` in a line of text
     /// (a quote gutter, a shell pipe) leaves it prose.

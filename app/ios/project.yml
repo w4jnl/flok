@@ -58,9 +58,9 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes: [remote-notification]
         NSSupportsLiveActivities: true
-        # hold to talk (the microphone; Apple's recogniser before iOS 26 asks for speech
+        # tap to talk (the microphone; Apple's recogniser before iOS 26 asks for speech
         # recognition as well), and a photo for an agent
-        NSMicrophoneUsageDescription: Hold the microphone to dictate a reply to an agent; the words are recognised on this phone.
+        NSMicrophoneUsageDescription: Tap the microphone and talk to dictate a reply to an agent.
         NSSpeechRecognitionUsageDescription: On an iPhone before iOS 26 the dictation uses Apple's speech recognition service.
         NSCameraUsageDescription: Take a photo for an agent, or scan the code that pairs this phone with your relay.
         # the app lock (Settings › Privacy)
@@ -77,6 +77,7 @@ targets:
     sources:
       - path: FlokNotificationService
       - path: Shared/PushPayload.swift
+      - path: Shared/Expect.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nl.w4j.flok.NotificationService
@@ -129,6 +130,10 @@ targets:
       - path: Shared/Keychain.swift
       - path: Shared/Wire.swift
       - path: Shared/Attach.swift
+      - path: Shared/Expect.swift
+      - path: Shared/SendFailure.swift
+      - path: Shared/StateStyle.swift
+      - path: Shared/ShareChoice.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nl.w4j.flok.Share
@@ -156,6 +161,10 @@ targets:
       - path: FlokWidgets
       - path: Shared/FlokActivity.swift
       - path: Shared/LiveViews.swift
+      - path: Shared/StateStyle.swift
+      - path: Shared/Wire.swift
+      - path: Shared/Attach.swift
+      - path: Shared/Expect.swift
       - path: Shared/Brand.swift
       - path: Shared/Privacy.swift
       - path: Shared/Keychain.swift

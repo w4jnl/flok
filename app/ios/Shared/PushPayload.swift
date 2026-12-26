@@ -10,6 +10,7 @@ struct PushPayload: Sendable, Equatable {
     var session: String
     var kind: String // the instance's event: blocked | done | error
     var reason: String
+    var since: String // since when the agent is in that state, as the relay wrote it; "" from an older one
     var pushKind: String // what the phone filters on: permission | question | done | error
 
     init?(_ info: [AnyHashable: Any]) {
@@ -22,13 +23,14 @@ struct PushPayload: Sendable, Equatable {
         session = str("session")
         kind = str("kind")
         reason = str("reason")
+        since = str("since")
         pushKind = str("push_kind")
         if pushKind.isEmpty { // a relay before 0.6.2: the same rule as its PushKind
             pushKind = PushPayload.kind(event: kind, reason: reason)
         }
     }
 
-    init(instance: String, pane: String, agent: String, host: String = "", session: String = "", kind: String, reason: String = "") {
+    init(instance: String, pane: String, agent: String, host: String = "", session: String = "", kind: String, reason: String = "", since: String = "") {
         self.instance = instance
         self.pane = pane
         self.agent = agent
@@ -36,6 +38,7 @@ struct PushPayload: Sendable, Equatable {
         self.session = session
         self.kind = kind
         self.reason = reason
+        self.since = since
         pushKind = PushPayload.kind(event: kind, reason: reason)
     }
 
@@ -45,6 +48,12 @@ struct PushPayload: Sendable, Equatable {
         case "error": "error"
         default: "done"
         }
+    }
+
+    /// What an answer to this push is an answer to: the prompt it announced, not whatever the
+    /// agent shows by the time the phone is picked up.
+    var expect: AnswerExpect {
+        AnswerExpect(state: kind == "blocked" ? "blocked" : "done", reason: reason.isEmpty ? nil : reason, since: since.isEmpty ? nil : since)
     }
 
     /// "<instance>:<pane>", the relay's name for the agent in a sync push's waiting list.
@@ -75,19 +84,12 @@ struct PushPayload: Sendable, Equatable {
     /// The sidebar's words, without the glyph.
     var label: String {
         switch pushKind {
-        case "permission":
-            let tool = reason.hasPrefix("permission") ? String(reason.dropFirst("permission".count)).droppingPrefix(":") : ""
-            return tool.isEmpty ? "needs you: perm" : "needs you: perm:" + tool
-        case "question": return reason.isEmpty ? "needs you" : "needs you: " + reason
-        case "error": return "failed"
-        default: return "done"
+        case "permission", "question": PromptWords.blocked(reason)
+        case "error": "failed"
+        default: "done"
         }
     }
 
     /// The service extension's thumbnail.
     var tileName: String { wantsYou ? "tile-attention" : "tile-done" }
-}
-
-private extension String {
-    func droppingPrefix(_ p: String) -> String { hasPrefix(p) ? String(dropFirst(p.count)) : self }
 }

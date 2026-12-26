@@ -38,7 +38,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock flok on this phone.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Hold the microphone to dictate a reply to an agent; the words are recognised on this phone.</string>
+	<string>Tap the microphone and talk to dictate a reply to an agent.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>On an iPhone before iOS 26 the dictation uses Apple's speech recognition service.</string>
 	<key>NSSupportsLiveActivities</key>

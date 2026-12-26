@@ -47,7 +47,7 @@ final class ScreensTests: XCTestCase {
         sleep(3)
         shot("island")
         FileManager.default.createFile(atPath: shots + "/push", contents: Data("permission".utf8))
-        let banner = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'needs you'")).firstMatch
+        let banner = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'needs you' OR label CONTAINS 'wants to run'")).firstMatch
         if banner.waitForExistence(timeout: 20) {
             sleep(1)
             shot("banner")

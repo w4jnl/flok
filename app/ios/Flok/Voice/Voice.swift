@@ -18,8 +18,8 @@ enum VoiceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .microphoneDenied: "allow the microphone for flok in Settings"
-        case .speechDenied: "allow speech recognition for flok in Settings"
+        case .microphoneDenied: "flok may not use the microphone"
+        case .speechDenied: "flok may not use speech recognition"
         case .noMicrophone: "no microphone"
         case .noEngine: "speech recognition is not available right now"
         case .noLocale: "no speech model for this language"
@@ -31,7 +31,9 @@ enum VoiceError: LocalizedError {
 @Observable
 final class Voice {
     enum Phase: Equatable {
-        case idle, starting, listening, finishing, cleaning
+        case idle, starting
+        case downloading // the language's model, once per language
+        case listening, finishing, cleaning
     }
 
     private(set) var phase: Phase = .idle
@@ -39,9 +41,14 @@ final class Voice {
     private(set) var finalText = ""
     private(set) var volatileText = ""
     private(set) var lastError: String?
+    /// The error is a permission the user can give in the Settings app.
+    private(set) var denied = false
     private var engine: (any SpeechEngine)?
 
-    var listening: Bool { phase == .listening || phase == .starting }
+    /// Between the tap that starts and the one that stops, whether it hears already or not.
+    var listening: Bool { phase == .listening || preparing }
+    /// Not hearing yet: words spoken now are lost, so the field says what it waits for.
+    var preparing: Bool { phase == .starting || phase == .downloading }
     var busy: Bool { phase == .finishing || phase == .cleaning }
     /// What has been heard so far, as one line for the field.
     var live: String {
@@ -96,10 +103,12 @@ final class Voice {
         finalText = ""
         volatileText = ""
         lastError = nil
+        denied = false
         guard await AVAudioApplication.requestRecordPermission() else {
             fail(VoiceError.microphoneDenied)
             return
         }
+        guard phase == .starting else { return } // stopped while iOS asked
         let eng: any SpeechEngine
         if #available(iOS 26.0, *), SpeechTranscriber.isAvailable {
             eng = AnalyzerEngine()
@@ -108,22 +117,30 @@ final class Voice {
         }
         engine = eng
         do {
-            try await eng.start(vocabulary: vocabulary, locale: locale) { [weak self] final, volatile in
-                guard let self else { return }
+            try await eng.start(vocabulary: vocabulary, locale: locale) { [weak self] in
+                guard let self, engine === eng else { return }
+                phase = .downloading
+            } onUpdate: { [weak self] final, volatile in
+                guard let self, engine === eng else { return }
                 finalText = final
                 volatileText = volatile
             }
-            if phase == .starting {
-                phase = .listening
+            guard engine === eng else { // stopped while it was getting ready: the microphone goes off again
+                eng.cancel()
+                return
             }
+            phase = .listening
         } catch {
-            fail(error)
+            if engine === eng { fail(error) }
         }
     }
 
     /// Stops listening and returns what was said, tidied when asked (and the phone can).
     func stop(cleanup: Bool, vocabulary: [String]) async -> String {
-        guard let engine, listening else { return "" }
+        guard let engine, phase == .listening else {
+            cancel() // nothing was heard yet
+            return ""
+        }
         phase = .finishing
         var text: String
         do {
@@ -152,19 +169,25 @@ final class Voice {
         volatileText = ""
     }
 
+    func clearError() {
+        lastError = nil
+        denied = false
+    }
+
     private func fail(_ error: Error) {
         lastError = error.localizedDescription
+        if let e = error as? VoiceError { denied = e == .microphoneDenied || e == .speechDenied }
         engine?.cancel()
         engine = nil
         phase = .idle
     }
 }
 
-/// A recogniser: start feeds the live text to onUpdate (settled, changing), stop returns the
-/// final text.
+/// A recogniser: start calls onDownload when the language's model has to come first, then feeds
+/// the live text to onUpdate (settled, changing); stop returns the final text.
 @MainActor
 protocol SpeechEngine: AnyObject {
-    func start(vocabulary: [String], locale: Locale, onUpdate: @escaping @MainActor (String, String) -> Void) async throws
+    func start(vocabulary: [String], locale: Locale, onDownload: @escaping @MainActor () -> Void, onUpdate: @escaping @MainActor (String, String) -> Void) async throws
     func stop() async throws -> String
     func cancel()
 }
@@ -178,6 +201,7 @@ final class AnalyzerEngine: SpeechEngine {
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var reader: Task<String, Never>?
     private let audio = AudioCapture()
+    private var cancelled = false // while it was still getting ready
 
     /// The locale among `have` for `wanted`: the same language and region, else the same
     /// language with one of the phone's regions, else (unless `exact`) the same language anywhere.
@@ -203,7 +227,7 @@ final class AnalyzerEngine: SpeechEngine {
         return nil
     }
 
-    func start(vocabulary: [String], locale: Locale, onUpdate: @escaping @MainActor (String, String) -> Void) async throws {
+    func start(vocabulary: [String], locale: Locale, onDownload: @escaping @MainActor () -> Void, onUpdate: @escaping @MainActor (String, String) -> Void) async throws {
         // the language asked for, else US English (a phone set to a language without a model)
         var found = await Self.module(for: locale)
         if found == nil { found = await Self.module(for: Locale(identifier: "en_US")) }
@@ -211,8 +235,10 @@ final class AnalyzerEngine: SpeechEngine {
         // the first use downloads the language's model (once; the system keeps it for every app)
         if await AssetInventory.status(forModules: [module]) != .installed,
            let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+            onDownload()
             try await request.downloadAndInstall()
         }
+        if cancelled { throw CancellationError() }
         let context = AnalysisContext()
         if !vocabulary.isEmpty {
             context.contextualStrings = [.general: vocabulary]
@@ -264,6 +290,7 @@ final class AnalyzerEngine: SpeechEngine {
     }
 
     func cancel() {
+        cancelled = true
         audio.stop()
         input?.finish()
         input = nil
@@ -292,7 +319,7 @@ final class LegacyEngine: SpeechEngine {
     private var latest = ""
     private let audio = AudioCapture()
 
-    func start(vocabulary: [String], locale: Locale, onUpdate: @escaping @MainActor (String, String) -> Void) async throws {
+    func start(vocabulary: [String], locale: Locale, onDownload: @escaping @MainActor () -> Void, onUpdate: @escaping @MainActor (String, String) -> Void) async throws {
         let status = await withCheckedContinuation { (c: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
             SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) }
         }

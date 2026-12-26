@@ -8,7 +8,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 enum SharedItem: Sendable {
-    case image(Data, String)
+    case image(AttachedFile?) // shrunk as it was read; nil when it cannot be used
     case pdf(Data, String)
     case text(String)
 }
@@ -44,8 +44,8 @@ final class ShareViewController: UIViewController {
         for item in items {
             for p in item.attachments ?? [] {
                 let name = p.suggestedName ?? ""
-                if files < AttachedFile.maxCount, p.hasItemConformingToTypeIdentifier(UTType.image.identifier), let d = try? await Self.data(p, UTType.image) {
-                    out.append(.image(d, name))
+                if files < AttachedFile.maxCount, p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                    out.append(.image(await Self.image(p, name: name.isEmpty ? "image" : name)))
                     files += 1
                 } else if files < AttachedFile.maxCount, p.hasItemConformingToTypeIdentifier(UTType.pdf.identifier), let d = try? await Self.data(p, UTType.pdf) {
                     out.append(.pdf(d, name))
@@ -60,6 +60,18 @@ final class ShareViewController: UIViewController {
             }
         }
         return out
+    }
+
+    /// An image, shrunk straight from its file: the extension has little memory, and a large
+    /// photo decoded whole is more than all of it. A provider without a file gives the bytes.
+    private static func image(_ p: NSItemProvider, name: String) async -> AttachedFile? {
+        let fromFile = await withCheckedContinuation { (c: CheckedContinuation<AttachedFile?, Never>) in
+            _ = p.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
+                c.resume(returning: url.flatMap { AttachedFile.image(url: $0, name: name) }) // the file is gone after this
+            }
+        }
+        if let fromFile { return fromFile }
+        return (try? await data(p, UTType.image)).flatMap { AttachedFile.image(data: $0, name: name) }
     }
 
     private static func data(_ p: NSItemProvider, _ type: UTType) async throws -> Data {
@@ -99,16 +111,12 @@ struct ShareView: View {
     @State private var sharedText = ""
     @State private var note = ""
     @State private var instances: [InstanceState] = []
-    @State private var selected: Pick?
+    @State private var selected: ShareChoice.Pick?
     @State private var status: String?
     @State private var loading = true
     @State private var sending = false
     @State private var sent = false
-
-    struct Pick: Hashable {
-        var instance: String
-        var pane: String
-    }
+    @State private var unconfirmed = false // the last try may have arrived
 
     var body: some View {
         NavigationStack {
@@ -139,7 +147,7 @@ struct ShareView: View {
                     TextField("a few words to go with it (optional)", text: $note, axis: .vertical).lineLimit(1...4)
                 } footer: {
                     if let warning {
-                        Text(warning).foregroundStyle(.orange)
+                        Text(warning).foregroundStyle(Palette.orange)
                     } else if let status, !loading {
                         Text(status)
                     }
@@ -150,7 +158,7 @@ struct ShareView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(sent ? "Sent" : "Send") { Task { await send() } }
+                    Button(sent ? "Sent" : unconfirmed ? "Send again" : "Send") { Task { await send() } }
                         .disabled(selected == nil || sending || sent || loading || warning != nil || (files.isEmpty && sharedText.isEmpty && note.isEmpty))
                 }
             }
@@ -173,15 +181,15 @@ struct ShareView: View {
     }
 
     private func row(_ inst: InstanceState, _ a: Agent) -> some View {
-        let pick = Pick(instance: inst.name, pane: a.paneRef)
+        let pick = ShareChoice.Pick(instance: inst.name, pane: a.paneRef)
         return Button {
             selected = pick
         } label: {
             HStack(spacing: 10) {
-                Text(glyph(a.state)).font(.system(.body, design: .monospaced)).foregroundStyle(color(a.state))
+                StateGlyph(state: a.state, failed: a.failed, live: false).font(.system(.body, design: .monospaced)).foregroundStyle(StateStyle.color(a)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(a.name).foregroundStyle(.primary)
-                    Text([a.host, a.sessionName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") + "  " + label(a))
+                    Text([a.host, a.sessionName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") + "  " + StateStyle.label(a))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -195,11 +203,11 @@ struct ShareView: View {
     /// Why this cannot go to the chosen agent as it is.
     private var warning: String? {
         guard let selected, let inst = instances.first(where: { $0.name == selected.instance }) else { return nil }
-        if !inst.online { return "\(inst.name) is offline" }
-        if !files.isEmpty && !inst.takesFiles { return "flok on \(inst.name) is too old for files: update it there" }
-        let text = composed
-        if (text.contains("\n") || text.count > shortAnswerLimit) && !inst.takesLongText { return "flok on \(inst.name) takes at most \(shortAnswerLimit) characters on one line: update it there" }
-        return nil
+        return ShareChoice.problem(inst, agent(selected), text: composed, files: files.count)
+    }
+
+    private func agent(_ p: ShareChoice.Pick) -> Agent? {
+        instances.first { $0.name == p.instance }?.agents.first { $0.paneRef == p.pane }
     }
 
     /// The words typed here, then the shared text.
@@ -213,21 +221,17 @@ struct ShareView: View {
             do {
                 let list = try await api.instances()
                 instances = list.sorted { a, b in a.online != b.online ? a.online : a.name < b.name }
-                // the agent that needs you most, else the first one
-                let candidates = instances.filter(\.online).flatMap { inst in inst.agents.map { (inst, $0) } }
-                if let hit = candidates.min(by: { $0.1.state.priority < $1.1.state.priority }) {
-                    selected = Pick(instance: hit.0.name, pane: hit.1.paneRef)
-                }
+                selected = ShareChoice.preselect(instances)
             } catch {
-                status = error.localizedDescription
+                status = SendFailure(error).text.replacingOccurrences(of: "Not sent: ", with: "")
             }
         } else {
             status = "open flok once and set the relay up there"
         }
         for item in await loaded {
             switch item {
-            case .image(let data, let name):
-                if let img = UIImage(data: data), let f = AttachedFile.image(img, name: name.isEmpty ? "image" : name) {
+            case .image(let file):
+                if let f = file {
                     files.append(f)
                 } else {
                     status = "an image cannot be read"
@@ -249,45 +253,19 @@ struct ShareView: View {
         guard let selected, let api = RelayAPI.fromKeychain() else { return }
         sending = true
         defer { sending = false }
+        status = "sending…"
         do {
-            let text = composed
-            try await api.answer(instance: selected.instance, pane: selected.pane, text: text.isEmpty ? nil : text, keys: ["Enter"], files: files)
+            // what the list showed: an agent that asks something by now refuses it
+            try await api.answer(AnswerBody(instance: selected.instance, pane: selected.pane, text: composed, keys: ["Enter"], files: files, expect: agent(selected).map { AnswerExpect($0) }))
             try? await api.seen(instance: selected.instance, pane: selected.pane)
             sent = true
             status = "sent"
             try? await Task.sleep(for: .milliseconds(500))
             finish()
         } catch {
-            status = error.localizedDescription
-        }
-    }
-
-    private func glyph(_ s: AgentState) -> String {
-        switch s {
-        case .blocked: "●"
-        case .working: "✻"
-        case .paused: "◌"
-        case .done: "✓"
-        case .idle: "○"
-        case .unknown: "?"
-        }
-    }
-
-    private func color(_ s: AgentState) -> Color {
-        switch s {
-        case .blocked: .orange
-        case .working: .blue
-        case .paused: .purple
-        case .done: .green
-        case .idle, .unknown: .secondary
-        }
-    }
-
-    private func label(_ a: Agent) -> String {
-        switch a.state {
-        case .blocked: "needs you" + (a.reason.map { ": " + $0 } ?? "")
-        case .working: "working" + (a.tool.map { ": " + $0 } ?? "")
-        default: a.state.rawValue
+            let f = SendFailure(error)
+            unconfirmed = f == .unconfirmed
+            status = f.text
         }
     }
 }

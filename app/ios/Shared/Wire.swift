@@ -37,6 +37,9 @@ enum Wire {
     static func parseDate(_ s: String) -> Date? {
         withFraction.date(from: s) ?? plain.date(from: s)
     }
+
+    /// A time as RFC 3339 with its milliseconds, for what is echoed back to an instance.
+    static func stamp(_ d: Date) -> String { withFraction.string(from: d) }
 }
 
 /// One message on the app's WebSocket.
@@ -153,12 +156,27 @@ struct Agent: Decodable, Sendable, Identifiable, Hashable {
     var unseen: Int
     var stateSince: Date?
     var hasHooks: Bool?
+    /// Its host's connection was lost: this is the last that was heard of it.
+    var stale: Bool?
 
     /// The pane ref the relay addresses: "%12" here, "beta:%12" on the instance's remote host.
     var paneRef: String { PaneRef.compose(host: host, pane: paneId) }
     var id: String { paneRef }
     /// Waiting on a question form the phone can fill in.
     var asksForm: Bool { state == .blocked && reason == "question" && form != nil }
+    /// Waits for a yes or no to a tool.
+    var asksPermission: Bool { state == .blocked && PromptWords.isPermission(reason) }
+    /// Finished with an error.
+    var failed: Bool { state == .done && reason == "error" }
+}
+
+extension AnswerExpect {
+    /// The agent as it is shown right now: taken when a button is drawn, sent when it is tapped.
+    init(_ a: Agent) {
+        state = a.state.rawValue
+        reason = (a.reason ?? "").isEmpty ? nil : a.reason
+        since = a.stateSince.flatMap { $0.timeIntervalSince1970 > 0 ? Wire.stamp($0) : nil } // Go's zero time is no time
+    }
 }
 
 /// A question form an agent put up (Claude Code's AskUserQuestion) as the instance's hook saw
@@ -255,6 +273,12 @@ enum PaneRef {
         guard let host, !host.isEmpty else { return pane }
         return "\(host):\(pane)"
     }
+
+    /// The host of a ref: "beta" of "beta:%12", nil for the instance's own.
+    static func host(_ ref: String) -> String? {
+        guard let i = ref.lastIndex(of: ":"), i != ref.startIndex else { return nil }
+        return String(ref[..<i])
+    }
 }
 
 /// What the app sends: an answer, a seen mark, a subscription (JSON bodies, snake_case).
@@ -266,6 +290,22 @@ struct AnswerBody: Encodable, Sendable {
     var files: [AttachedFile]?
     /// The agent's question form answered; on its own, without text, keys or files.
     var form: FormAnswerBody?
+    /// What the user saw when they answered; the instance refuses it when the agent moved on.
+    var expect: AnswerExpect?
+    /// A text and Enter into a permission prompt, meant: Enter takes the highlighted choice.
+    var force: Bool?
+
+    init(instance: String, pane: String, text: String? = nil, keys: [String]? = nil, files: [AttachedFile] = [], form: FormAnswerBody? = nil,
+         expect: AnswerExpect? = nil, force: Bool = false) {
+        self.instance = instance
+        self.pane = pane
+        self.text = text?.isEmpty == false ? text : nil
+        self.keys = keys?.isEmpty == false ? keys : nil
+        self.files = files.isEmpty ? nil : files
+        self.form = form
+        self.expect = expect
+        self.force = force ? true : nil
+    }
 }
 
 /// A question form answered: one choice per question, in the form's order. The instance drives

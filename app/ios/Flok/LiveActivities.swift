@@ -28,6 +28,7 @@ final class LiveActivities {
     private var tokens: [String: String] = [:] // activity id → its update token
     private var watched: Set<String> = []
     private var reporting: Task<Void, Never>?
+    private let startedAt = ContinuousClock.now
     private var openedAt: ContinuousClock.Instant?
 
     /// The app came to the front: the first picture of the agents that follows may end a quiet
@@ -80,9 +81,31 @@ final class LiveActivities {
         }
     }
 
+    /// Whether a report may go now. The relay replaces what it holds with each one, so a report
+    /// made at launch, before iOS handed the tokens out again, would erase good ones: it waits
+    /// for them, though not for ever, since a token can also be missing for good.
+    nonisolated static func ready(startMissing: Bool, tokensMissing: Int, since start: Duration) -> Bool {
+        (!startMissing && tokensMissing == 0) || start > .seconds(15)
+    }
+
     func report() async {
-        let list = Activity<FlokActivityAttributes>.activities.compactMap { a -> ActivityReport? in
-            guard a.activityState == .active || a.activityState == .stale, let token = tokens[a.id] else { return nil }
+        let running = Activity<FlokActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+        for a in running where tokens[a.id] == nil { tokens[a.id] = a.pushToken?.hex }
+        var startMissing = false
+        if #available(iOS 17.2, *) {
+            if startToken == nil { startToken = Activity<FlokActivityAttributes>.pushToStartToken?.hex }
+            startMissing = enabled && startToken == nil
+        }
+        guard Self.ready(startMissing: startMissing, tokensMissing: running.filter { tokens[$0.id] == nil }.count, since: startedAt.duration(to: .now)) else {
+            reporting = Task {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                await report()
+            }
+            return
+        }
+        let list = running.compactMap { a -> ActivityReport? in
+            guard let token = tokens[a.id] else { return nil }
             let agent = a.attributes.kind == "agent"
             return ActivityReport(id: a.id, token: token, kind: a.attributes.kind, instance: agent ? a.attributes.instance : nil, pane: agent ? a.attributes.pane : nil)
         }
@@ -152,7 +175,7 @@ final class LiveActivities {
         switch a.state {
         case .working: (state, label) = ("working", "working")
         case .blocked: (state, label) = ("blocked", StateStyle.label(a))
-        case .done: (state, label) = ("done", a.reason == "error" ? "failed" : "done")
+        case .done: (state, label) = ("done", a.failed ? "failed" : "done")
         default: (state, label) = ("idle", a.state.rawValue)
         }
         return LiveRow(instance: instance, host: a.host ?? "", agent: a.name, pane: a.paneRef, state: state, label: label,

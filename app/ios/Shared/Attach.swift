@@ -3,6 +3,7 @@
 // the models downsize anything over about 1568 px on the long side anyway, and a phone
 // screenshot is a few MB where 300 KB carry the same picture.
 import Foundation
+import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
@@ -36,6 +37,29 @@ struct AttachedFile: Encodable, Sendable, Equatable {
         return nil
     }
 
+    /// An image from its bytes or its file, never decoded whole: a 48 MP photo is some 200 MB of
+    /// pixels, more than the share sheet may use, so ImageIO reads it at the size it is sent.
+    static func image(data: Data, name: String = "image") -> AttachedFile? {
+        CGImageSourceCreateWithData(data as CFData, sourceOptions).flatMap { image(source: $0, name: name) }
+    }
+
+    static func image(url: URL, name: String = "image") -> AttachedFile? {
+        CGImageSourceCreateWithURL(url as CFURL, sourceOptions).flatMap { image(source: $0, name: name) }
+    }
+
+    private static var sourceOptions: CFDictionary { [kCGImageSourceShouldCache: false] as CFDictionary }
+
+    private static func image(source: CGImageSource, name: String) -> AttachedFile? {
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, // not the small preview a camera file carries
+            kCGImageSourceCreateThumbnailWithTransform: true, // upright
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxSide,
+        ] as CFDictionary
+        guard let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        return image(UIImage(cgImage: small), name: name)
+    }
+
     /// A PDF as it is, when it fits.
     static func pdf(_ data: Data, name: String = "document") -> AttachedFile? {
         guard !data.isEmpty, data.count <= maxBytes else { return nil }
@@ -47,8 +71,8 @@ struct AttachedFile: Encodable, Sendable, Equatable {
         if type.conforms(to: .pdf) {
             return pdf(data, name: name)
         }
-        if type.conforms(to: .image), let img = UIImage(data: data) {
-            return image(img, name: name)
+        if type.conforms(to: .image) {
+            return image(data: data, name: name)
         }
         return nil
     }

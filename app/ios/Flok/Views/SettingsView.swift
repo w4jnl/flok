@@ -5,8 +5,8 @@ struct SettingsView: View {
     @Environment(Settings.self) private var settings
     @Environment(LockGate.self) private var lock
     @Environment(\.dismiss) private var dismiss
-    @State private var showPair = false
-    @State private var showApprove = false
+    /// Pair and Link a computer take this sheet's place.
+    let open: (RootSheet.Kind) -> Void
     @State private var notifications = Notifications.shared
 
     private var voiceFooter: String {
@@ -28,9 +28,9 @@ struct SettingsView: View {
                 if let tenant = settings.pairedTenant {
                     LabeledContent("Tenant", value: tenant)
                 }
-                Button(settings.isConfigured ? "Pair this phone again…" : "Pair this phone…") { showPair = true }
+                Button(settings.isConfigured ? "Pair this phone again…" : "Pair this phone…") { open(.pair(nil)) }
                 if settings.isConfigured {
-                    Button("Link a computer…") { showApprove = true }
+                    Button("Link a computer…") { open(.approve(nil)) }
                 }
                 LabeledContent("Status", value: relay.state.label)
             } header: {
@@ -112,12 +112,6 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        .sheet(isPresented: $showApprove) {
-            NavigationStack { ApproveView() }
-        }
-        .sheet(isPresented: $showPair) {
-            NavigationStack { PairView() }
-        }
     }
 
     private var biometry: String { LockPolicy.label(lock.biometry) }

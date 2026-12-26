@@ -33,24 +33,26 @@ struct VoiceButton: View {
         }
         .disabled(voice.busy)
         .animation(.easeInOut(duration: 0.2), value: voice.listening)
-        .accessibilityLabel(voice.listening ? "Stop listening" : "Talk, in \(VoiceLanguages.name(language))")
+        .accessibilityLabel(voice.phase == .downloading ? "Stop, the language is still downloading" : voice.listening ? "Stop listening" : "Talk, in \(VoiceLanguages.name(language))")
         .accessibilityHint("Tap and speak, tap again to stop; hold to pick the language")
     }
 
     private var face: some View {
         HStack(spacing: 3) {
-            if voice.busy {
+            if voice.busy || voice.preparing {
                 ProgressView().controlSize(.small)
             } else {
                 Image(systemName: voice.listening ? "mic.fill" : "mic")
                     .font(.body.weight(.semibold))
             }
             Text(VoiceLanguages.code(language))
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .font(.system(.caption2, design: .monospaced).bold())
         }
         .foregroundStyle(voice.listening ? Color.white : Color.accentColor)
-        .frame(width: 52, height: 32)
-        .background(voice.listening ? Color.red : Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 8)
+        .frame(minWidth: 52, minHeight: SpringyButton.target)
+        .fixedSize()
+        .background(voice.listening ? Color.red : Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
     }
 }
