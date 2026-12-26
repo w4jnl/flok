@@ -6,6 +6,11 @@ import SwiftUI
 import UIKit
 
 enum LiveStyle {
+    /// A failed agent travels as done with the label "failed": it looks like its push, not like
+    /// a success.
+    static func color(_ row: LiveRow) -> Color { row.failed ? Brand.blocked : color(row.state) }
+    static func glyph(_ row: LiveRow) -> String { row.failed ? StateStyle.glyph(.done, failed: true) : glyph(row.state) }
+
     static func color(_ state: String) -> Color {
         switch state {
         case "working": Brand.working
@@ -16,13 +21,8 @@ enum LiveStyle {
     }
 
     static func glyph(_ state: String) -> String {
-        switch state {
-        case "working": "◐"
-        case "blocked": "●"
-        case "done": "✓"
-        case "gone": "◌"
-        default: "○"
-        }
+        if state == "gone" { return "◌" }
+        return StateStyle.glyph(AgentState(rawValue: state) ?? .idle)
     }
 
     /// The mark's colour for a state as a whole: the dominant state's, grey when all is quiet
@@ -67,7 +67,7 @@ struct LiveRowView: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(LiveStyle.glyph(row.state)).font(Brand.mono(compact ? 12 : 14, bold: true)).foregroundStyle(LiveStyle.color(row.state))
+            Text(LiveStyle.glyph(row)).font(Brand.mono(compact ? 12 : 14, bold: true)).foregroundStyle(LiveStyle.color(row))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(row.agent.isEmpty ? row.pane : row.agent).font(Brand.mono(compact ? 12 : 14, bold: true)).foregroundStyle(Brand.ink)
@@ -75,7 +75,7 @@ struct LiveRowView: View {
                 }
                 .hiddenWhenLocked()
                 if !compact {
-                    Text(row.label).font(Brand.mono(11)).foregroundStyle(LiveStyle.color(row.state)).hiddenWhenLocked()
+                    Text(row.label).font(Brand.mono(11)).foregroundStyle(LiveStyle.color(row)).hiddenWhenLocked()
                 }
             }
             .lineLimit(1)
@@ -127,10 +127,10 @@ struct LiveCompactTrailing: View {
     var body: some View {
         if attributes.kind == "agent", let r = state.rows.first {
             if let t = r.started, r.state == "working" || r.state == "blocked" {
-                Text(t, style: .timer).font(Brand.mono(13, bold: true)).monospacedDigit().foregroundStyle(LiveStyle.color(r.state))
+                Text(t, style: .timer).font(Brand.mono(13, bold: true)).monospacedDigit().foregroundStyle(LiveStyle.color(r))
                     .multilineTextAlignment(.trailing).frame(maxWidth: 52)
             } else {
-                Text(LiveStyle.glyph(r.state)).font(Brand.mono(14, bold: true)).foregroundStyle(LiveStyle.color(r.state))
+                Text(LiveStyle.glyph(r)).font(Brand.mono(14, bold: true)).foregroundStyle(LiveStyle.color(r))
             }
         } else if state.waiting > 0 {
             Text("● \(state.waiting)").font(Brand.mono(13, bold: true)).foregroundStyle(Brand.blocked)

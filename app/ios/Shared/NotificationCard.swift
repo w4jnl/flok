@@ -51,17 +51,17 @@ struct NotificationCard: View {
                     ForEach(CardKey.all) { k in
                         Button { onKey(k) } label: {
                             Text(k.label).font(Brand.mono(14, bold: true)).foregroundStyle(Brand.ink)
-                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(Brand.raised, in: RoundedRectangle(cornerRadius: 7))
                                 .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Brand.working.opacity(0.45), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(k.keys?.first ?? k.text ?? k.label)
+                        .accessibilityLabel("Key " + (k.keys?.first ?? k.text ?? k.label))
                     }
                 }
             }
             if let status {
-                Text(status).font(Brand.mono(11)).foregroundStyle(Brand.idle)
+                Text(status).font(Brand.mono(11)).foregroundStyle(Brand.idle).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(14)
@@ -99,6 +99,6 @@ struct NotificationCard: View {
             return ScreenLines.kind(of: l) == .rule ? ScreenLines.fit(l, columns: 56) : l
         }
         while let last = lines.last, last.isEmpty { lines.removeLast() }
-        return lines.suffix(n).joined(separator: "\n")
+        return ScreenLines.asText(lines.suffix(n).joined(separator: "\n"))
     }
 }

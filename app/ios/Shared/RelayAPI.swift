@@ -5,15 +5,27 @@ import Foundation
 enum RelayError: LocalizedError {
     case notConfigured
     case http(Int, String)
-    case offline
+    /// The relay handed the answer over, but the instance did not confirm it in time (504).
+    case unconfirmed(String)
 
     var errorDescription: String? {
         switch self {
         case .notConfigured: "set the relay and the device token first"
         case .http(let code, let msg):
             if isMissingRoute { "the relay is older than this app: update flok-relay" } else { msg.isEmpty ? "relay answered \(code)" : msg }
-        case .offline: "not connected"
+        case .unconfirmed(let msg): msg.isEmpty ? "sent, not confirmed" : msg
         }
+    }
+
+    /// The error a failed response stands for: its JSON {"error", "unconfirmed"?}, or its code alone.
+    static func from(status: Int, body: Data) -> RelayError {
+        struct Body: Decodable {
+            var error: String?
+            var unconfirmed: Bool?
+        }
+        let b = try? JSONDecoder().decode(Body.self, from: body)
+        if b?.unconfirmed == true { return .unconfirmed(b?.error ?? "") }
+        return .http(status, b?.error ?? "")
     }
 
     /// A call the relay has no route for (its mux answers without a JSON error): an older relay.
@@ -40,12 +52,12 @@ struct RelayAPI: Sendable {
     }
 
     @discardableResult
-    func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, session: URLSession = .shared) async throws -> Data {
+    func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, timeout: TimeInterval = 15, session: URLSession = .shared) async throws -> Data {
         var url = RelayURL.api(base, path)
         if !query.isEmpty {
             url.append(queryItems: query)
         }
-        var req = URLRequest(url: url, timeoutInterval: 15)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
@@ -55,8 +67,7 @@ struct RelayAPI: Sendable {
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if !(200...299).contains(code) {
-            let msg = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? ""
-            throw RelayError.http(code, msg)
+            throw RelayError.from(status: code, body: data)
         }
         return data
     }
@@ -74,14 +85,17 @@ struct RelayAPI: Sendable {
     }
 
     /// Types into an agent pane: text first, then the keys; files are saved there and their
-    /// paths typed after the text. The relay waits for the instance.
-    func answer(instance: String, pane: String, text: String? = nil, keys: [String]? = nil, files: [AttachedFile] = [], form: FormAnswerBody? = nil) async throws {
-        var body: [String: AnyEncodable] = ["instance": .init(instance), "pane": .init(pane)]
-        if let text, !text.isEmpty { body["text"] = .init(text) }
-        if let keys, !keys.isEmpty { body["keys"] = .init(keys) }
-        if !files.isEmpty { body["files"] = .init(files) }
-        if let form { body["form"] = .init(form) }
-        try await send("POST", "/api/answer", body: JSONEncoder().encode(body))
+    /// paths typed after the text. The relay waits for the instance, so a thrown error means it
+    /// did not happen, except `unconfirmed`. Files take their time on the way to a remote host.
+    func answer(_ body: AnswerBody, session: URLSession = .shared) async throws {
+        try await send("POST", "/api/answer", body: Wire.encoder.encode(body), timeout: Self.answerTimeout(body), session: session)
+    }
+
+    /// How long an answer may take: a little more than the relay waits for the instance (8 s, a
+    /// form 30 s, files up to 60 s), so it is the relay that says what became of it.
+    static func answerTimeout(_ body: AnswerBody) -> TimeInterval {
+        if body.files?.isEmpty == false { return 75 }
+        return body.form != nil ? 40 : 20
     }
 
     /// Every instance the relay knows, with its last snapshot (GET /api/instances).
@@ -89,11 +103,4 @@ struct RelayAPI: Sendable {
         let data = try await send("GET", "/api/instances")
         return try Wire.decoder.decode(Frame.self, from: data).instances ?? []
     }
-}
-
-/// A value of any encodable type, for a small JSON body put together by hand.
-struct AnyEncodable: Encodable, Sendable {
-    private let encodeValue: @Sendable (Encoder) throws -> Void
-    init<T: Encodable & Sendable>(_ value: T) { encodeValue = { try value.encode(to: $0) } }
-    func encode(to encoder: Encoder) throws { try encodeValue(encoder) }
 }

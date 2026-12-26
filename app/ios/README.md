@@ -41,8 +41,8 @@ Pushes do not reach the simulator from APNs, but a payload file can be delivered
 
 ```sh
 xcrun simctl push booted nl.w4j.flok payload.apns
-# payload.apns: {"aps":{"alert":{"title":"Home · api","body":"needs you: perm:Bash"},"category":"FLOK_PERMISSION","sound":"default"},
-#                "instance":"Home","pane":"%12","kind":"blocked","reason":"permission:Bash"}
+# payload.apns: {"aps":{"alert":{"title":"api","subtitle":"Home · api","body":"● wants to run Bash"},"category":"FLOK_PERMISSION","sound":"default"},
+#                "instance":"Home","pane":"%12","kind":"blocked","reason":"permission:Bash","since":"2026-12-26T09:00:00Z"}
 ```
 
 ## On a phone

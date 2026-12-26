@@ -1,7 +1,9 @@
 // The notification content extension: the expanded view of a flok push (long press) is the
 // NotificationCard, with the agent's screen fetched from the relay when it opens (GET
 // /api/screen; the text never rides in the push) and keys that answer through POST /api/answer.
-// The relay's address and the device token come from the keychain group the app shares.
+// The relay's address and the device token come from the keychain group the app shares. The
+// card's own keys carry no .authenticationRequired as the notification's actions do, so they
+// check for themselves that the phone is unlocked (Keychain.readProbe).
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -13,6 +15,7 @@ final class CardModel {
     var push: PushPayload?
     var screen: CardScreen = .loading
     var status: String?
+    private var sending = false
     private var api: RelayAPI? { RelayAPI.fromKeychain() }
 
     func load() async {
@@ -29,18 +32,26 @@ final class CardModel {
     }
 
     func send(_ key: CardKey) async {
+        if let why = Keychain.cardRefusal(Keychain.readProbe()) {
+            status = why
+            return
+        }
         guard let push, let api else {
             status = "open flok once to answer from here"
             return
         }
+        guard !sending else { return }
+        sending = true
+        defer { sending = false }
+        status = "sending \(key.label)…"
         do {
-            try await api.answer(instance: push.instance, pane: push.pane, text: key.text, keys: key.keys)
+            try await api.answer(AnswerBody(instance: push.instance, pane: push.pane, text: key.text, keys: key.keys, expect: push.expect))
             try? await api.seen(instance: push.instance, pane: push.pane) // answering is looking at it
             status = "sent \(key.label)"
             try? await Task.sleep(for: .milliseconds(700)) // the agent redraws, then the screen is fetched again
             await load()
         } catch {
-            status = error.localizedDescription
+            status = SendFailure(error).text
         }
     }
 }
