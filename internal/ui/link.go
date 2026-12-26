@@ -246,6 +246,11 @@ func (m *Model) linkCommand(c link.Command) tea.Cmd {
 			return nil
 		}
 		ref := agent.PaneRef{Host: a.Host, ID: a.PaneID}.String()
+		if err := answer.Check(c.Answer, a.State, a.Reason, a.StateSince); err != nil { // here too: an older host checks nothing
+			m.linker.Ack(c.ID, err.Error())
+			m.logLink("answer", ref, answer.Describe(c.Answer), err)
+			return nil
+		}
 		if notice := m.phoneUpgradeNotice(a.Host); notice != "" { // the host's serve would ignore the frame
 			m.linker.Ack(c.ID, notice)
 			m.logLink("answer", ref, answer.Describe(c.Answer), errorString(notice))

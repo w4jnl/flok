@@ -1054,6 +1054,9 @@ func Alert(instance string, ev wire.Event, badge int, session string) apns.Notif
 		Sound: defaults.Sound(kind), TimeSensitive: defaults.TimeSensitive(kind),
 		Data: map[string]any{"instance": instance, "pane": ev.Pane, "kind": ev.Kind, "reason": ev.Reason, "agent": ev.Agent, "host": ev.Host,
 			"session": session, "push_kind": kind}}
+	if !ev.Since.IsZero() {
+		n.Data["since"] = ev.Since
+	}
 	if ev.Question != "" {
 		n.Data["question"] = ev.Question
 	}
@@ -1155,8 +1158,10 @@ type answerReq struct {
 	Text     string             `json:"text,omitempty"`
 	Keys     []string           `json:"keys,omitempty"`
 	Files    []answer.File      `json:"files,omitempty"`
-	File     *answer.File       `json:"file,omitempty"` // one file, as the first app build sent it
-	Form     *answer.FormAnswer `json:"form,omitempty"` // the agent's question form, answered
+	File     *answer.File       `json:"file,omitempty"`   // one file, as the first app build sent it
+	Form     *answer.FormAnswer `json:"form,omitempty"`   // the agent's question form, answered
+	Expect   *answer.Expect     `json:"expect,omitempty"` // what the phone saw: the instance refuses the answer when the agent moved on
+	Force    bool               `json:"force,omitempty"`  // a text into a permission prompt, meant
 }
 
 func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
@@ -1165,7 +1170,7 @@ func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "instance, pane and text, keys or a file are needed"})
 		return
 	}
-	a, err := answer.Normalize(answer.Answer{Pane: req.Pane, Text: req.Text, Keys: req.Keys, Files: req.Files, File: req.File, Form: req.Form})
+	a, err := answer.Normalize(answer.Answer{Pane: req.Pane, Text: req.Text, Keys: req.Keys, Files: req.Files, File: req.File, Form: req.Form, Expect: req.Expect, Force: req.Force})
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return

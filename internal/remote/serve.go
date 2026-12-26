@@ -406,6 +406,9 @@ func TypeAnswer(c tmux.Client, snap merge.Snapshot, a answer.Answer, save answer
 	if !found {
 		return errors.New("no agent in pane " + a.Pane)
 	}
+	if err := answer.Check(a, ag.State, ag.Reason, ag.StateSince); err != nil {
+		return err
+	}
 	if a.Form != nil { // the phone answered the agent's question form: drive it, key by key
 		if ag.Form == nil {
 			return errors.New("no question form open in pane " + a.Pane)

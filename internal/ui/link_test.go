@@ -56,7 +56,12 @@ func TestLinkCommands(t *testing.T) {
 	if c := ft.Calls[len(ft.Calls)-1]; c[0] != "set-buffer" || c[4] != "one\ntwo" || c[6] != "paste-buffer" {
 		t.Fatalf("paste: %q", c)
 	}
-	msg = run(m.linkCommand(link.Command{ID: "a5", Kind: "answer", Pane: "%1", Answer: answer.Answer{Text: "see this", Keys: []string{"Enter"}, Files: []answer.File{{Name: "shot.jpg", Data: []byte{1, 2}}}}}))
+	// into a permission prompt only when the user meant it: Enter would pick the highlighted Yes
+	calls := len(ft.Calls)
+	if msg = run(m.linkCommand(link.Command{ID: "a5", Kind: "answer", Pane: "%1", Answer: answer.Answer{Text: "see this", Keys: []string{"Enter"}}})); msg != nil || len(ft.Calls) != calls {
+		t.Fatalf("a text reached a permission prompt: %#v", msg)
+	}
+	msg = run(m.linkCommand(link.Command{ID: "a5", Kind: "answer", Pane: "%1", Answer: answer.Answer{Force: true, Text: "see this", Keys: []string{"Enter"}, Files: []answer.File{{Name: "shot.jpg", Data: []byte{1, 2}}}}}))
 	if am, ok = msg.(linkAnswerMsg); !ok || am.err != nil {
 		t.Fatalf("file answer: %#v", msg)
 	}
