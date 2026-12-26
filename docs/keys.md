@@ -39,14 +39,25 @@ Inside the sidebar (`prefix g`, a click, or `flok focus`):
 | `1`-`9` | open agent N; `!` `@` `#` … open session N |
 | `g` / `G` | first / last row |
 | `n` | name the agent row under the cursor (Enter saves; an empty name restores the directory name) |
-| `?` | keybinds help |
+| `?` | keybinds help, with the footer's messages in full and the symbols explained |
 | `Esc` / `q` | keyboard back to the work pane |
 
 An agent row is named after the directory its session started in (a `cd` Claude keeps between
 Bash calls does not rename it); `n` gives it a name of your own, which sticks to that pane across
-the agent's sessions (`names.json` in the state dir). A click opens the row but keeps the
+the agent's sessions, until the tmux server it lives in ends (`names.json` in the state dir).
+The cursor stays on its agent, session or server while rows come and go. A click opens the row but keeps the
 keyboard in the sidebar. The footer says where the keyboard
-is; in rail mode the `›` cursor is pink while the sidebar has it. Any `prefix <key>` chord typed
+is; in rail mode the `›` cursor is pink while the sidebar has it.
+
+A panel that is too short for its rows says so in its header: `+3 ↓` for three rows below, `↑`
+for rows above, orange when one of them waits for you. When a key could not do what it should
+(a pane that is gone, a host that is not connected), the footer says why for six seconds or
+until the next key. Warnings follow, the one that needs you first; `(+2)` stands for two more,
+which the help lists. The rail has no footer: a `!` at the end of its second line stands for the
+message, red for an error, orange for a warning, and `n` and `x`, which ask something there,
+widen the sidebar first.
+
+Any `prefix <key>` chord typed
 while the sidebar has focus is replayed into the work pane, so all your bindings keep working;
 only `prefix b` keeps the cursor in the sidebar so you can collapse it and continue.
 
@@ -77,6 +88,8 @@ in their own `flok · going back` section. Without a running sidebar they fall b
 
 ## The help popup
 
+It opens with the sidebar's messages, if there are any, and ends with the symbols the sidebar
+uses.
 `prefix ?` runs `flok keys` in a tmux popup. It reads `list-keys` for the prefix, root and
 copy-mode tables of the inner server, keeps tmux's own notes as labels for stock bindings,
 translates common commands for the rest (`select-pane -L` becomes "pane left"), groups plugin
