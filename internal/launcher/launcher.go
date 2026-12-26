@@ -71,40 +71,15 @@ func (r Runtime) Features() tmux.Features { return tmux.FeaturesFor(r.Version())
 // env(1) rather than tmux's -e flag, which new-session/split-window/respawn-pane only grew in
 // tmux 3.0-3.2 (RHEL 8 ships 2.7).
 func SidebarCommand(bin, rightPane string) string {
-	return "env FLOK_OUTER=1 FLOK_RIGHT_PANE=" + rightPane + " " + shellQuote(bin) + " sidebar"
+	return "env FLOK_OUTER=1 FLOK_RIGHT_PANE=" + rightPane + " " + tmux.ShellQuote(bin) + " sidebar"
 }
 
 func attachLoopCommand(bin string) string {
-	return "env FLOK_OUTER=1 " + shellQuote(bin) + " _attach-loop"
+	return "env FLOK_OUTER=1 " + tmux.ShellQuote(bin) + " _attach-loop"
 }
-
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func RuntimePath() string { return filepath.Join(config.StateDir(), "runtime.json") }
 func quitMarker() string  { return filepath.Join(config.StateDir(), "quit") }
-
-// writeJSONAtomic writes v to path via a uniquely named temp file and rename, so concurrent
-// writers never share a temp file.
-func writeJSONAtomic(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
 
 // withRuntimeLock serializes runtime.json read-modify-write cycles between `flok up`, the
 // sidebar and the nav commands.
@@ -122,7 +97,7 @@ func withRuntimeLock(fn func() error) error {
 }
 
 func WriteRuntime(r Runtime) error {
-	return withRuntimeLock(func() error { return writeJSONAtomic(RuntimePath(), r) })
+	return withRuntimeLock(func() error { return state.WriteJSONAtomic(RuntimePath(), r) })
 }
 
 func ReadRuntime() (Runtime, error) {
@@ -142,7 +117,7 @@ func UpdateRuntime(fn func(*Runtime)) error {
 			return err
 		}
 		fn(&r)
-		return writeJSONAtomic(RuntimePath(), r)
+		return state.WriteJSONAtomic(RuntimePath(), r)
 	})
 }
 

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/w4jnl/flok/internal/state"
 )
 
 // Dir is where the journals live: one JSON file per session under the state dir.
@@ -69,28 +71,7 @@ func Update(stateDir, session string, fn func(j *Journal) bool) (Journal, error)
 	if !fn(&j) {
 		return j, nil
 	}
-	return j, save(p, j)
-}
-
-func save(p string, j Journal) error {
-	data, err := json.Marshal(j)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), filepath.Base(p)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), p)
+	return j, state.WriteJSONAtomic(p, j)
 }
 
 // All reads every journal in the state dir, for serve's resend and the sweep.

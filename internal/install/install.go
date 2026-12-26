@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/w4jnl/flok/internal/tmux"
 )
 
 var ClaudeEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
@@ -246,15 +248,11 @@ bind F9 run-shell -b "%[1]s host front 9"
 // TmuxResurrectSnippet opts into exact Claude/Copilot conversation restoration. Each process
 // is appended only when absent so reloading tmux.conf does not grow the option indefinitely.
 func TmuxResurrectSnippet(bin string) string {
-	command := shellQuote(bin) + " resurrect save"
+	command := tmux.ShellQuote(bin) + " resurrect save"
 	return fmt.Sprintf(`# >>> flok tmux-resurrect >>>
 if-shell -F '#{m:*claude*,#{@resurrect-processes}}' '' "set -ag @resurrect-processes ' claude'"
 if-shell -F '#{m:*copilot*,#{@resurrect-processes}}' '' "set -ag @resurrect-processes ' copilot'"
 set -g @resurrect-hook-post-save-layout %q
 # <<< flok tmux-resurrect <<<
 `, command)
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

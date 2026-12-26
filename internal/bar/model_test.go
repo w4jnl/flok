@@ -8,14 +8,19 @@ import (
 	"github.com/w4jnl/flok/internal/snapshot"
 )
 
+// title is the title's plain text, its runs joined.
+func title(s snapshot.Snapshot, f snapshot.Freshness, frame int, o Options) string {
+	return Join(TitleRuns(s, f, frame, o))
+}
+
 func TestTitleHeaderRows(t *testing.T) {
 	now := time.Now()
 	o := Options{Animate: true, Badge: true}
 	empty := snapshot.Snapshot{}
-	if Title(empty, snapshot.Fresh, 0, o) != "○" || Header(empty, snapshot.Fresh) != "flok · 0 agents" {
-		t.Fatalf("empty: %q %q", Title(empty, snapshot.Fresh, 0, o), Header(empty, snapshot.Fresh))
+	if title(empty, snapshot.Fresh, 0, o) != "○" || Header(empty, snapshot.Fresh) != "flok · 0 agents" {
+		t.Fatalf("empty: %q %q", title(empty, snapshot.Fresh, 0, o), Header(empty, snapshot.Fresh))
 	}
-	if Title(empty, snapshot.Gone, 0, o) != "–" || Header(empty, snapshot.Gone) != "flok not running" {
+	if title(empty, snapshot.Gone, 0, o) != "–" || Header(empty, snapshot.Gone) != "flok not running" {
 		t.Fatal("gone rendering")
 	}
 	s := snapshot.Snapshot{Agents: []snapshot.Agent{
@@ -24,10 +29,10 @@ func TestTitleHeaderRows(t *testing.T) {
 		{PaneID: "%3", Name: "journal", Kind: "claude", State: agent.Done, Unseen: 2, StateSince: now.Add(-time.Minute)},
 		{PaneID: "%4", Name: "idle-one", Kind: "copilot", State: agent.Idle},
 	}}
-	if got := Title(s, snapshot.Fresh, 2, o); got != "◑ ● 2" {
+	if got := title(s, snapshot.Fresh, 2, o); got != "◑ ● 2" {
 		t.Fatalf("title %q", got)
 	}
-	if got := Title(s, snapshot.Fresh, 2, Options{Animate: false, Badge: false}); got != "◐" {
+	if got := title(s, snapshot.Fresh, 2, Options{Animate: false, Badge: false}); got != "◐" {
 		t.Fatalf("static title %q", got)
 	}
 	if got := Header(s, snapshot.Fresh); got != "flok · 4 agents · 2 waiting" {
@@ -98,9 +103,6 @@ func TestTitleRunsColours(t *testing.T) {
 	if len(runs) != 2 || runs[0].Color != "" || runs[1].Color != "attention" || runs[1].Text != " ● 1" {
 		t.Fatalf("runs: %+v", runs)
 	}
-	if Join(runs) != Title(s, snapshot.Fresh, 1, Options{Animate: true, Badge: true}) {
-		t.Fatalf("runs must spell the plain title: %q vs %q", Join(runs), Title(s, snapshot.Fresh, 1, Options{Animate: true, Badge: true}))
-	}
 	idle := TitleRuns(snapshot.Snapshot{Agents: []snapshot.Agent{{PaneID: "%1", State: agent.Idle}}}, snapshot.Fresh, 0, Options{Badge: true})
 	if len(idle) != 1 || idle[0].Color != "" || idle[0].Text != "○" {
 		t.Fatalf("idle: %+v", idle)
@@ -118,18 +120,18 @@ func TestTitleRunsColours(t *testing.T) {
 func TestTitleKeepAwake(t *testing.T) {
 	o := Options{Animate: true, Badge: true}
 	s := snapshot.Snapshot{KeepAwake: true, Agents: []snapshot.Agent{{PaneID: "%1", State: agent.Working}, {PaneID: "%2", State: agent.Blocked}}}
-	if got := Title(s, snapshot.Fresh, 2, o); got != "◑ ⚡ ● 1" {
+	if got := title(s, snapshot.Fresh, 2, o); got != "◑ ⚡ ● 1" {
 		t.Fatalf("title %q", got)
 	}
 	runs := TitleRuns(s, snapshot.Fresh, 2, o)
-	if len(runs) != 3 || runs[1].Text != " "+KeepAwakeSign || runs[1].Color != "" || Join(runs) != Title(s, snapshot.Fresh, 2, o) {
+	if len(runs) != 3 || runs[1].Text != " "+KeepAwakeSign || runs[1].Color != "" {
 		t.Fatalf("runs %+v", runs)
 	}
-	if got := Title(snapshot.Snapshot{KeepAwake: true}, snapshot.Fresh, 0, o); got != "○ ⚡" {
+	if got := title(snapshot.Snapshot{KeepAwake: true}, snapshot.Fresh, 0, o); got != "○ ⚡" {
 		t.Fatalf("idle title %q", got)
 	}
 	for _, f := range []snapshot.Freshness{snapshot.Stale, snapshot.Gone} { // not running: the dash stays alone
-		if got := Title(s, f, 0, o); got != "–" {
+		if got := title(s, f, 0, o); got != "–" {
 			t.Fatalf("freshness %v: %q", f, got)
 		}
 	}

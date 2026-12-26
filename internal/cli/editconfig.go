@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"strings"
 
 	"github.com/w4jnl/flok/internal/config"
 	"github.com/w4jnl/flok/internal/focus"
@@ -42,9 +41,6 @@ func runEditConfig(cfg config.Config, args []string) int {
 	return report(exec.Command(opener, path).Start())
 }
 
-// shellQuote single-quotes a string for tmux's shell command.
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
 func editInTmux(cfg config.Config, path string, doFocus bool) error {
 	rt, err := launcher.ReadRuntime()
 	if err != nil {
@@ -74,7 +70,7 @@ func editInTmux(cfg config.Config, path string, doFocus bool) error {
 	if target != "" {
 		args = append(args, "-t", target+":")
 	}
-	args = append(args, cfg.Bar.Editor+" "+shellQuote(path))
+	args = append(args, cfg.Bar.Editor+" "+tmux.ShellQuote(path))
 	if _, err := inner.Run(args...); err != nil {
 		return err
 	}

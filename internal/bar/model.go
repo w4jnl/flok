@@ -66,28 +66,6 @@ func attention(a snapshot.Agent) bool {
 // KeepAwakeSign follows the state glyph while `flok keep-awake` keeps the Mac awake.
 const KeepAwakeSign = "⚡"
 
-// Title is the text next to the icon: idle "○", an animation frame while working, then ⚡ while
-// keep-awake is on and a badge "● N" for pending agents. "–" when flok is not running.
-func Title(s snapshot.Snapshot, f snapshot.Freshness, frame int, o Options) string {
-	if f != snapshot.Fresh {
-		return "–"
-	}
-	glyph := "○"
-	if Working(s) {
-		glyph = "◐"
-		if o.Animate {
-			glyph = Frames[((frame%len(Frames))+len(Frames))%len(Frames)]
-		}
-	}
-	if s.KeepAwake {
-		glyph += " " + KeepAwakeSign
-	}
-	if n := Pending(s); o.Badge && n > 0 {
-		return fmt.Sprintf("%s ● %d", glyph, n)
-	}
-	return glyph
-}
-
 // Header is the disabled first line of the dropdown.
 func Header(s snapshot.Snapshot, f snapshot.Freshness) string {
 	switch f {

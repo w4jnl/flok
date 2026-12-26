@@ -27,7 +27,7 @@ type HostPane struct {
 func HostWindowName(name string) string { return "flok-host-" + name }
 
 func hostAttachLoopCommand(bin, name string) string {
-	return "env FLOK_OUTER=1 " + shellQuote(bin) + " _attach-loop --host " + name
+	return "env FLOK_OUTER=1 " + tmux.ShellQuote(bin) + " _attach-loop --host " + name
 }
 
 // WorkPanes is what the outer's panes run: the local attach loop and one loop per host,

@@ -53,9 +53,9 @@ func TestRewriteExactAgentSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := strings.Join([]string{
-		"pane\twork\t1\t1\t:*\t1\tCopilot\t:/p/copilot\t1\tcopilot\t:copilot --resume='copilot-id'",
-		"pane\twork\t1\t1\t:*\t2\tClaude\t:/p/claude\t0\tclaude\t:claude --resume 'claude-id'",
-		"pane\twork\t1\t1\t:*\t3\tTool\t:/p/tool\t0\tbash\t:claude --resume 'tool-id'",
+		"pane\twork\t1\t1\t:*\t1\tCopilot\t:/p/copilot\t1\tcopilot\t:copilot --resume=copilot-id",
+		"pane\twork\t1\t1\t:*\t2\tClaude\t:/p/claude\t0\tclaude\t:claude --resume claude-id",
+		"pane\twork\t1\t1\t:*\t3\tTool\t:/p/tool\t0\tbash\t:claude --resume tool-id",
 		"pane\twork\t1\t1\t:*\t4\tNo hooks\t:/p/new\t0\tcopilot\t:",
 		"pane\twork\t1\t1\t:*\t5\tSSH\t:/p/ssh\t0\tssh\t:ssh host",
 		"window\twork\t1\t:main\t1\t:*\tlayout\t:",
@@ -144,10 +144,10 @@ func TestRewritePrefersClaudeRegistryOverHooks(t *testing.T) {
 	}
 	got, _ := os.ReadFile(path)
 	want := strings.Join([]string{
-		"pane\twork\t1\t1\t:*\t1\tNo hooks\t:/p/a\t1\t2.1.274\t:claude --resume 'reg-a'",
-		"pane\twork\t1\t1\t:*\t2\tStale hook\t:/p/b\t0\tclaude\t:claude --resume 'reg-b'",
-		"pane\twork\t1\t1\t:*\t3\tTool running\t:/p/c\t0\tgit\t:claude --resume 'reg-c'",
-		"pane\twork\t1\t1\t:*\t4\tCopilot\t:/p/d\t0\tcopilot\t:copilot --resume='copilot-id'",
+		"pane\twork\t1\t1\t:*\t1\tNo hooks\t:/p/a\t1\t2.1.274\t:claude --resume reg-a",
+		"pane\twork\t1\t1\t:*\t2\tStale hook\t:/p/b\t0\tclaude\t:claude --resume reg-b",
+		"pane\twork\t1\t1\t:*\t3\tTool running\t:/p/c\t0\tgit\t:claude --resume reg-c",
+		"pane\twork\t1\t1\t:*\t4\tCopilot\t:/p/d\t0\tcopilot\t:copilot --resume=copilot-id",
 		"pane\twork\t1\t1\t:*\t5\tNothing known\t:/p/e\t0\tclaude\t:",
 		"",
 	}, "\n")
@@ -195,11 +195,11 @@ func TestRewritePrefersCopilotSessionLockOverHooks(t *testing.T) {
 	}
 	got, _ := os.ReadFile(path)
 	want := strings.Join([]string{
-		"pane\twork\t1\t1\t:*\t1\tNot prompted\t:/p/a\t1\tcopilot\t:copilot --resume='lock-a'",
-		"pane\twork\t1\t1\t:*\t2\tStale hook\t:/p/b\t0\tcopilot\t:copilot --resume='lock-b'",
-		"pane\twork\t1\t1\t:*\t3\tHook only\t:/p/c\t0\tcopilot\t:copilot --resume='hook-c'",
+		"pane\twork\t1\t1\t:*\t1\tNot prompted\t:/p/a\t1\tcopilot\t:copilot --resume=lock-a",
+		"pane\twork\t1\t1\t:*\t2\tStale hook\t:/p/b\t0\tcopilot\t:copilot --resume=lock-b",
+		"pane\twork\t1\t1\t:*\t3\tHook only\t:/p/c\t0\tcopilot\t:copilot --resume=hook-c",
 		"pane\twork\t1\t1\t:*\t4\tNothing known\t:/p/d\t0\tcopilot\t:",
-		"pane\twork\t1\t1\t:*\t5\tClaude\t:/p/e\t0\tclaude\t:claude --resume 'claude-id'",
+		"pane\twork\t1\t1\t:*\t5\tClaude\t:/p/e\t0\tclaude\t:claude --resume claude-id",
 		"",
 	}, "\n")
 	if string(got) != want {

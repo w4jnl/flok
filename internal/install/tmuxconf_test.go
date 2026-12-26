@@ -17,7 +17,7 @@ func TestTmuxConfRendersPathsAndNothingPersonal(t *testing.T) {
 		`set-environment -g TMUX_PLUGIN_MANAGER_PATH "~/.config/tmux/plugins"`,
 		"run '~/.config/tmux/plugins/tpm/tpm'",
 		"git clone -q https://github.com/tmux-plugins/tpm ~/.config/tmux/plugins/tpm",
-		`set -g @resurrect-hook-post-save-layout "'/opt/x/flok' resurrect save"`,
+		`set -g @resurrect-hook-post-save-layout "/opt/x/flok resurrect save"`,
 		"set -g @plugin 'dracula/tmux'",
 		"set -g  prefix C-a",
 	} {
@@ -67,7 +67,7 @@ func TestTmuxConfPathsAndFind(t *testing.T) {
 	if again, err := WriteTmuxConf(filepath.Join(xdg, "tmux", "tmux.conf"), "", "/y/flok"); err != nil || again {
 		t.Fatal("an existing file is kept")
 	}
-	if data, _ := os.ReadFile(filepath.Join(xdg, "tmux", "tmux.conf")); !strings.Contains(string(data), "'/x/flok' resurrect save") {
+	if data, _ := os.ReadFile(filepath.Join(xdg, "tmux", "tmux.conf")); !strings.Contains(string(data), "/x/flok resurrect save") {
 		t.Fatal("the first write stands")
 	}
 	// the legacy file is found when the XDG one is absent

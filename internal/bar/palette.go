@@ -21,7 +21,9 @@ var Palette = map[string][3]float64{
 	"idle":      {0x8a / 255.0, 0x99 / 255.0, 0x9c / 255.0}, // #8A999C
 }
 
-// TitleRuns is Title split into coloured runs: only the badge is coloured (attention); the
+// TitleRuns is the text next to the icon, in coloured runs: idle "○", an animation frame while
+// working, then ⚡ while keep-awake is on and a badge "● N" for pending agents; "–" when flok is
+// not running. Only the badge is coloured (attention); the
 // spinner, the idle glyph and the not-running dash stay in the label colour — the icon already
 // carries the working colour, and a settled state deserves the accent more than motion does.
 func TitleRuns(s snapshot.Snapshot, f snapshot.Freshness, frame int, o Options) []Run {
@@ -45,7 +47,7 @@ func TitleRuns(s snapshot.Snapshot, f snapshot.Freshness, frame int, o Options) 
 	return runs
 }
 
-// Join is the plain text of the runs (what Title returns; tests and non-colour platforms).
+// Join is the plain text of the runs ([bar] color = false).
 func Join(runs []Run) string {
 	out := ""
 	for _, r := range runs {

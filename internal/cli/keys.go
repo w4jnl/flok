@@ -71,7 +71,7 @@ func openKeys(c tmux.Client, client string) int {
 	if l, ok := c.(*tmux.Local); ok {
 		feat = l.Features()
 	}
-	cmd := shellQuote(binPath()) + " keys"
+	cmd := tmux.ShellQuote(binPath()) + " keys"
 	if args := keys.PopupArgs(feat, client, cmd); args != nil {
 		_, err := c.Run(args...)
 		return report(err)
