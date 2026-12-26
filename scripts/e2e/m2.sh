@@ -47,7 +47,7 @@ IN select-pane -t "$AGENT" -T "◑ fake-agent"     # a working Claude shows the 
 hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"abc"}'
 wait_for "[◐◓◑◒] $PROJ" 2 || true
 expect "working shows within 2 s of the prompt despite stale idle registry samples" "[◐◓◑◒] $PROJ" "$(capture)"
-sleep 2.5
+sleep 2.5   # dwell
 expect "still working while the registry catches up" "[◐◓◑◒] $PROJ" "$(capture)"
 registry "[{\"pid\":$AGENT_PID,\"status\":\"busy\",\"kind\":\"interactive\",\"name\":\"fake\",\"sessionId\":\"abc\"}]"
 hook claude '{"hook_event_name":"PreToolUse","session_id":"abc","tool_name":"Bash","tool_input":{"command":"npm test"},"tool_use_id":"t1"}'
@@ -92,7 +92,7 @@ expect "seen mark persisted" 'seen_at' "$(cat "$T"/state/seen/*.json)"
 # Stop while focused is idle, silent, no unseen.
 hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"abc"}'
 hook claude '{"hook_event_name":"Stop","session_id":"abc"}'
-sleep 0.6
+sleep 0.6   # dwell
 expect "stop while focused -> idle, nothing unseen" '^agents *$' "$(capture)"
 
 # Background subagents (client is looking at this pane): the main turn ends (Stop) while tasks are
@@ -106,7 +106,7 @@ wait_for '2 agents' 3 || true
 snap=$(capture); echo "--- waiting for subagents ---"; printf '%s\n' "$snap" | grep -v '^ *$' | sed -n '4,6p'
 expect "waiting for subagents shows as paused with the count" "◍ $PROJ +bg 2 agents" "$snap"
 hook claude '{"hook_event_name":"Notification","session_id":"abc","notification_type":"idle_prompt"}'
-sleep 0.6
+sleep 0.6   # dwell
 expect "idle_prompt does not end the paused turn" "◍ $PROJ +bg 2 agents" "$(capture)"
 hook claude '{"hook_event_name":"PreToolUse","session_id":"abc","tool_name":"Read","tool_input":{"file_path":"/x/y.go"},"tool_use_id":"r1"}'
 hook claude '{"hook_event_name":"PostToolUse","session_id":"abc","tool_name":"Read","tool_use_id":"r1"}'
@@ -147,12 +147,12 @@ expect_soon "the question's form is in the snapshot" '^Fruit/3/multi Size/2$' sn
 # tool_use_id) and as a permission notification: both stay the question, with its form
 hook claude '{"hook_event_name":"PermissionRequest","session_id":"abc","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which fruits do you like?","header":"Fruit","options":[{"label":"Apple"},{"label":"Banana"},{"label":"Cherry"}],"multiSelect":true},{"question":"Which size?","header":"Size","options":[{"label":"Small"},{"label":"Large"}]}]}}'
 hook claude '{"hook_event_name":"Notification","session_id":"abc","notification_type":"permission_prompt","message":"Claude needs your permission"}'
-sleep 0.6
+sleep 0.6   # dwell
 expect "the permission request for the form is still the question" "● $PROJ +question" "$(capture)"
 expect "and the form is still there" '^Fruit/3/multi Size/2$' "$(snap_form)"
 
 # The block sticks while the title is idle (that is what a real prompt looks like) ...
-sleep 1.5
+sleep 1.5   # dwell
 expect "question sticks despite idle title" "● $PROJ +question" "$(capture)"
 # ... and clears through hook events only (answer -> PostToolUse -> working).
 IN select-pane -t "$AGENT" -T "◑ fake-agent"
@@ -162,7 +162,7 @@ expect "answered question -> working" "[◐◓◑◒] $PROJ" "$(capture)"
 expect_soon "the form goes with the question" '^none$' snap_form
 # Inside tmux Claude keeps the idle "✳" title while busy: that must NOT clear a hook working state.
 IN select-pane -t "$AGENT" -T "✳ fake-agent"
-sleep 2.5
+sleep 2.5   # dwell
 expect "idle title does not clear hook working" "[◐◓◑◒] ($PROJ|fake-agent)" "$(capture)"
 # Interrupted turn (Esc emits no hook): Claude's registry turns idle -> idle after two samples, no sound, nothing new unseen.
 AGENT_PID=$(IN display -p -t "$AGENT" '#{pane_pid}')
@@ -174,7 +174,7 @@ expect "interrupted turn leaves only the earlier block unseen" '^agents · 1' "$
 expect "correction persisted into the hook record" '"state": "idle"' "$(cat "$T"/state/agents/*.json)"
 expect "correction reason recorded" 'corrected:registry idle' "$(cat "$T"/state/agents/*.json)"
 registry '[]'
-sleep 6   # registry gone again: a persisted correction must not flap back to working
+sleep 6   # dwell: registry gone again: a persisted correction must not flap back to working
 expect "corrected state does not flap back" "○ ($PROJ|fake-agent)" "$(capture)"
 
 hook claude '{"hook_event_name":"SessionEnd","session_id":"abc","reason":"prompt_input_exit"}'
