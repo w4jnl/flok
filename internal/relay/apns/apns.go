@@ -98,6 +98,8 @@ type Client struct {
 	sandbox string
 	http    *http.Client
 
+	retryIn time.Duration // the pause before the one retry
+
 	mu       sync.Mutex
 	token    string
 	tokenAt  time.Time
@@ -133,16 +135,25 @@ func New(cfg Config) (*Client, error) {
 	}
 	hc := cfg.HTTP
 	if hc == nil {
-		hc = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{ForceAttemptHTTP2: true, Proxy: http.ProxyFromEnvironment,
-			TLSHandshakeTimeout: 15 * time.Second, IdleConnTimeout: 10 * time.Minute}}
+		hc = &http.Client{Timeout: 30 * time.Second, Transport: transport(15*time.Second, 10*time.Second)} // longer than the transport takes to give a dead connection up
 	}
-	return &Client{cfg: cfg, key: ec, base: base, sandbox: sandbox, http: hc, tokenTTL: 50 * time.Minute}, nil
+	return &Client{cfg: cfg, key: ec, base: base, sandbox: sandbox, http: hc, tokenTTL: 50 * time.Minute, retryIn: time.Second}, nil
+}
+
+// transport keeps one HTTP/2 connection to the service and checks that it still lives: quiet for
+// quiet, it is pinged, and closed when no answer comes within wait. A firewall that forgets an
+// idle connection says nothing, and every push would time out on the same dead one.
+func transport(quiet, wait time.Duration) *http.Transport {
+	return &http.Transport{ForceAttemptHTTP2: true, Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 15 * time.Second,
+		IdleConnTimeout: 10 * time.Minute, HTTP2: &http.HTTP2Config{SendPingTimeout: quiet, PingTimeout: wait}}
 }
 
 // Topic is the app's bundle id.
 func (c *Client) Topic() string { return c.cfg.Topic }
 
-// Send delivers one alert to a device, through the service its token belongs to.
+// Send delivers one alert to a device, through the service its token belongs to. One that the
+// network or the service failed is tried once more, under the same apns-id and collapse id, while
+// ctx allows; a silent push is not, the next one carries everything again.
 func (c *Client) Send(ctx context.Context, d Device, n Notification) error {
 	tok, err := c.jwt(time.Now())
 	if err != nil {
@@ -211,36 +222,55 @@ func (c *Client) Send(ctx context.Context, d Device, n Notification) error {
 	if d.Sandbox {
 		base = c.sandbox
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/3/device/"+d.Token, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("authorization", "bearer "+tok)
-	req.Header.Set("apns-topic", c.cfg.Topic)
+	hdr := http.Header{}
+	hdr.Set("authorization", "bearer "+tok)
+	hdr.Set("apns-topic", c.cfg.Topic)
 	switch {
 	case n.Live != nil:
-		req.Header.Set("apns-push-type", "liveactivity")
-		req.Header.Set("apns-topic", c.cfg.Topic+".push-type.liveactivity")
-		req.Header.Set("apns-priority", map[bool]string{true: "10", false: "5"}[n.Live.Urgent])
+		hdr.Set("apns-push-type", "liveactivity")
+		hdr.Set("apns-topic", c.cfg.Topic+".push-type.liveactivity")
+		hdr.Set("apns-priority", map[bool]string{true: "10", false: "5"}[n.Live.Urgent])
 	case n.Background:
-		req.Header.Set("apns-push-type", "background")
-		req.Header.Set("apns-priority", "5") // background pushes must be 5
+		hdr.Set("apns-push-type", "background")
+		hdr.Set("apns-priority", "5") // background pushes must be 5
 	default:
-		req.Header.Set("apns-push-type", "alert")
-		req.Header.Set("apns-priority", "10")
+		hdr.Set("apns-push-type", "alert")
+		hdr.Set("apns-priority", "10")
 	}
-	req.Header.Set("apns-expiration", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+	hdr.Set("apns-expiration", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
 	if n.CollapseID != "" {
-		req.Header.Set("apns-collapse-id", trunc(n.CollapseID, 64))
+		hdr.Set("apns-collapse-id", trunc(n.CollapseID, 64))
 	}
-	req.Header.Set("content-type", "application/json")
+	hdr.Set("content-type", "application/json")
+	hdr.Set("apns-id", newID())
+	retry, err := c.post(ctx, base+"/3/device/"+d.Token, hdr, body)
+	if !retry || n.Background || ctx.Err() != nil {
+		return err
+	}
+	select {
+	case <-time.After(c.retryIn):
+	case <-ctx.Done():
+		return err
+	}
+	_, err = c.post(ctx, base+"/3/device/"+d.Token, hdr, body)
+	return err
+}
+
+// post sends one request; retry says that a failure may pass: the network, too many requests at
+// once, or trouble at the service.
+func (c *Client) post(ctx context.Context, url string, hdr http.Header, body []byte) (retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return false, err
+	}
+	req.Header = hdr.Clone()
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return true, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusOK {
-		return nil
+		return false, nil
 	}
 	var r struct {
 		Reason string `json:"reason"`
@@ -248,12 +278,20 @@ func (c *Client) Send(ctx context.Context, d Device, n Notification) error {
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	_ = json.Unmarshal(data, &r)
 	if resp.StatusCode == http.StatusGone || r.Reason == "Unregistered" || r.Reason == "BadDeviceToken" {
-		return ErrUnregistered
+		return false, ErrUnregistered
 	}
 	if r.Reason == "" {
 		r.Reason = string(bytes.TrimSpace(data))
 	}
-	return &Error{Status: resp.StatusCode, Reason: r.Reason}
+	return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500, &Error{Status: resp.StatusCode, Reason: r.Reason}
+}
+
+// newID is a notification's id (a random UUID), the same on a retry.
+func newID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // jwt is the provider token, reused for 50 minutes (Apple wants one younger than an hour and

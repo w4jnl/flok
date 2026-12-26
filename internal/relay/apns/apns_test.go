@@ -12,9 +12,11 @@ import (
 	"encoding/pem"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -57,7 +59,7 @@ func TestSendOverHTTP2WithProviderToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	badge := 2
-	err = c.Send(context.Background(), Device{Token: "abc123"}, Notification{Title: "api", Subtitle: "home · Hugo", Body: "● needs you: perm:Bash", Category: "FLOK_PERMISSION",
+	err = c.Send(context.Background(), Device{Token: "abc123"}, Notification{Title: "api", Subtitle: "home · Hugo", Body: "● wants to run Bash", Category: "FLOK_PERMISSION",
 		ThreadID: "home", CollapseID: "home:%1", Badge: &badge, Sound: "flok-request.caf", TimeSensitive: true, Mutable: true, Data: map[string]any{"pane": "%1", "aps": "ignored"}})
 	if err != nil {
 		t.Fatal(err)
@@ -187,5 +189,113 @@ func TestNewRefuses(t *testing.T) {
 	}
 	if _, err := New(Config{Key: []byte("junk"), KeyID: "k", TeamID: "t", Topic: "x"}); err == nil {
 		t.Fatal("junk key accepted")
+	}
+}
+
+// A connection that a firewall dropped in silence: the ping finds out, and the push goes again on
+// a new one, under the same id.
+func TestSendSurvivesADeadConnection(t *testing.T) {
+	_, pemKey := testKey(t)
+	ids := make(chan string, 4)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ids <- r.Header.Get("apns-id") }))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	// a proxy that can go deaf on the connections it has while it takes new ones
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var deaf, conns atomic.Int64 // connections up to this number carry nothing any more
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			n := conns.Add(1)
+			up, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				return
+			}
+			pipe := func(dst, src net.Conn) {
+				buf := make([]byte, 32<<10)
+				for {
+					k, err := src.Read(buf)
+					if err != nil {
+						dst.Close()
+						return
+					}
+					if n > deaf.Load() {
+						_, _ = dst.Write(buf[:k])
+					}
+				}
+			}
+			go pipe(up, c)
+			go pipe(c, up)
+		}
+	}()
+
+	tr := transport(150*time.Millisecond, 100*time.Millisecond)
+	tr.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	c, err := New(Config{Key: pemKey, KeyID: "KEY1234567", TeamID: "TEAM123456", Topic: "nl.w4j.flok", URL: "https://" + ln.Addr().String(), HTTP: &http.Client{Transport: tr}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.retryIn = time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Send(ctx, Device{Token: "a"}, Notification{Title: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	first := <-ids
+	deaf.Store(conns.Load())
+	if err := c.Send(ctx, Device{Token: "a"}, Notification{Title: "x"}); err != nil {
+		t.Fatalf("over a dead connection: %v", err)
+	}
+	if id := <-ids; id == first || len(id) != 36 || conns.Load() != 2 {
+		t.Fatalf("id %q after %q, %d connections", id, first, conns.Load())
+	}
+}
+
+// Trouble at the service is worth one more try, with the same id; a refusal is not, nor is a
+// silent push.
+func TestSendRetriesOnce(t *testing.T) {
+	_, pemKey := testKey(t)
+	var ids []string
+	answers := []int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ids = append(ids, r.Header.Get("apns-id"))
+		w.WriteHeader(answers[min(len(ids), len(answers))-1])
+	}))
+	defer srv.Close()
+	c, _ := New(Config{Key: pemKey, KeyID: "KEY1234567", TeamID: "TEAM123456", Topic: "nl.w4j.flok", URL: srv.URL})
+	c.retryIn = time.Millisecond
+	for _, tc := range []struct {
+		answers []int
+		n       Notification
+		tries   int
+		ok      bool
+	}{
+		{[]int{503, 200}, Notification{Title: "x"}, 2, true},
+		{[]int{429, 200}, Notification{Title: "x"}, 2, true},
+		{[]int{500, 500, 200}, Notification{Title: "x"}, 2, false},
+		{[]int{400, 200}, Notification{Title: "x"}, 1, false},
+		{[]int{503, 200}, Notification{Background: true}, 1, false},
+	} {
+		ids, answers = nil, tc.answers
+		err := c.Send(context.Background(), Device{Token: "a"}, tc.n)
+		if len(ids) != tc.tries || (err == nil) != tc.ok || ids[0] != ids[len(ids)-1] {
+			t.Errorf("%v: tries %v, %v", tc.answers, ids, err)
+		}
+	}
+	ids, answers = nil, []int{503}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	c.retryIn = time.Minute
+	if err := c.Send(ctx, Device{Token: "a"}, Notification{Title: "x"}); err == nil || len(ids) != 1 {
+		t.Errorf("a retry past the deadline: %v, %d tries", err, len(ids))
 	}
 }
