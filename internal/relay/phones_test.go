@@ -120,7 +120,7 @@ func pairThrough(t *testing.T, srv *httptest.Server, in *rawInstance, id, name s
 // phone's device is known as its, and forgetting it closes the stream, drops the device and
 // revokes the key.
 func TestPairingEndToEnd(t *testing.T) {
-	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DataDir: t.TempDir(), Logf: t.Logf, Version: "v9"})
+	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DataDir: t.TempDir(), Logf: testLog(t), Version: "v9"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestPairingEndToEnd(t *testing.T) {
 // The same push token registered under a new pairing is the same phone paired again: the old
 // pairing goes with no device left to it.
 func TestPairAgainMovesTheDevice(t *testing.T) {
-	s, _ := New(Config{InstanceTokens: []string{"inst-tok"}, DataDir: t.TempDir(), Logf: t.Logf})
+	s, _ := New(Config{InstanceTokens: []string{"inst-tok"}, DataDir: t.TempDir(), Logf: testLog(t)})
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
 	in := linkRaw(t, srv, "inst-tok", "home")
@@ -262,7 +262,7 @@ func TestPairAgainMovesTheDevice(t *testing.T) {
 }
 
 func TestPairCodeExpiryAndReplacement(t *testing.T) {
-	s, _ := New(Config{InstanceTokens: []string{"inst-tok"}, PairTTL: 60 * time.Millisecond, Logf: t.Logf})
+	s, _ := New(Config{InstanceTokens: []string{"inst-tok"}, PairTTL: 60 * time.Millisecond, Logf: testLog(t)})
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
 	in := linkRaw(t, srv, "inst-tok", "home")
@@ -288,7 +288,7 @@ func TestPairCodeExpiryAndReplacement(t *testing.T) {
 }
 
 func TestPairThrottle(t *testing.T) {
-	s, _ := New(Config{InstanceTokens: []string{"inst-tok"}, Logf: t.Logf})
+	s, _ := New(Config{InstanceTokens: []string{"inst-tok"}, Logf: testLog(t)})
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
 	for i := 1; i <= 6; i++ {
@@ -337,7 +337,7 @@ func TestPairThrottle(t *testing.T) {
 }
 
 func TestDeviceTokensStayOptional(t *testing.T) {
-	s, _ := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, Logf: t.Logf})
+	s, _ := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, Logf: testLog(t)})
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
 	if code, _ := api(t, srv, "dev-tok", "GET", "/api/instances", nil); code != http.StatusOK {
@@ -349,7 +349,7 @@ func TestDeviceTokensStayOptional(t *testing.T) {
 	if d, _ := s.devices.get("apns0001"); d.Phone != "" {
 		t.Fatalf("a static token's device has no phone, got %q", d.Phone)
 	}
-	s2, _ := New(Config{InstanceTokens: []string{"inst-tok"}, Logf: t.Logf})
+	s2, _ := New(Config{InstanceTokens: []string{"inst-tok"}, Logf: testLog(t)})
 	srv2 := httptest.NewServer(s2.Handler())
 	defer srv2.Close()
 	if code, _ := api(t, srv2, NewToken(), "GET", "/api/instances", nil); code != http.StatusUnauthorized {
@@ -359,12 +359,12 @@ func TestDeviceTokensStayOptional(t *testing.T) {
 
 func TestPhonesSurviveARestart(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := New(Config{InstanceTokens: []string{"inst-tok"}, DataDir: dir, Logf: t.Logf})
+	s, _ := New(Config{InstanceTokens: []string{"inst-tok"}, DataDir: dir, Logf: testLog(t)})
 	srv := httptest.NewServer(s.Handler())
 	in := linkRaw(t, srv, "inst-tok", "home")
 	tok, id := pairThrough(t, srv, in, "r", "iPhone")
 	srv.Close()
-	s2, err := New(Config{InstanceTokens: []string{"inst-tok"}, DataDir: dir, Logf: t.Logf})
+	s2, err := New(Config{InstanceTokens: []string{"inst-tok"}, DataDir: dir, Logf: testLog(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

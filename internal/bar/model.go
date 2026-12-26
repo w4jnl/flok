@@ -146,20 +146,8 @@ func HostRows(s snapshot.Snapshot) []HostRow {
 			if h.State == "stale" {
 				label += " · stale"
 			}
-		case "disabled":
-			label += "off"
-		case "auth":
-			label += "needs auth"
-		case "hostkey":
-			label += "host key"
-		case "noflok":
-			label += "no flok"
-		case "oldflok":
-			label += "old flok"
-		case "noserver":
-			label += "no tmux server"
 		default:
-			label += h.State
+			label += h.StateLabel()
 		}
 		rows = append(rows, HostRow{Name: h.Name, Label: label, Front: h.Front, Attention: h.Pending > 0})
 	}

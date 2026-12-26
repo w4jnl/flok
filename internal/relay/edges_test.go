@@ -24,7 +24,7 @@ import (
 
 func serve(t *testing.T, cfg Config) (*Server, *httptest.Server) {
 	t.Helper()
-	cfg.Logf = t.Logf
+	cfg.Logf = testLog(t)
 	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -317,6 +317,14 @@ func TestUnconfirmedAnswers(t *testing.T) {
 		t.Fatalf("a refusal: %d %v", st, out)
 	}
 
+	go func() { // one of the instance's hosts did not say
+		f := in.next(t, isAnswer)
+		in.send(t, wire.Frame{Type: wire.TypeAck, ID: f.ID, Error: answer.Unconfirmed + ": host beta did not answer in time"})
+	}()
+	if st, out := api(t, srv, "dev-tok", "POST", "/api/answer", body); st != http.StatusGatewayTimeout || out["unconfirmed"] != true || !strings.Contains(fmt.Sprint(out["error"]), "host beta") {
+		t.Fatalf("a host that did not say: %d %v", st, out)
+	}
+
 	s.cfg.AnswerWait = time.Minute
 	go func() {
 		in.next(t, isAnswer)
@@ -427,7 +435,7 @@ func TestAKeyForgottenDuringTheHandshake(t *testing.T) {
 // notification; neither is lost.
 func TestTwoFinishesInOneRound(t *testing.T) {
 	push := &fakePush{}
-	s, _ := New(Config{InstanceTokens: []string{"i"}, Push: push, LiveDelay: 80 * time.Millisecond, SyncDelay: time.Hour, QuietEnd: time.Hour, Logf: t.Logf})
+	s, _ := New(Config{InstanceTokens: []string{"i"}, Push: push, LiveDelay: 80 * time.Millisecond, SyncDelay: time.Hour, QuietEnd: time.Hour, Logf: testLog(t)})
 	in := place(s, &instance{name: "home", subs: map[string]int{}, gen: 1, online: true})
 	_ = s.devices.add(device{Token: "phone1", Added: time.Now(), Activities: []Activity{{ID: "A", Token: "ovtok", Kind: liveOverview}}})
 	s.event(in, 1, wire.Event{Pane: "%1", Agent: "docs", Kind: "done", At: time.Now()})

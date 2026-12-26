@@ -204,7 +204,7 @@ func serverMenuItems(s snapshot.Snapshot, order []string, bin string) []menuItem
 				case "connected", "stale":
 					label += fmt.Sprintf(" · %s · %d", h.Mode, h.Agents)
 				default:
-					label += " · " + h.State
+					label += " · " + h.StateLabel()
 				}
 			}
 		}

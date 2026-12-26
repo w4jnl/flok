@@ -52,8 +52,8 @@ OUT send-keys -t "$SIDEBAR" g
 expect_soon "rail cursor moves to the first space with g" '^›\s*①' capture
 OUT send-keys -t "$SIDEBAR" Tab
 expect_soon "rail cursor moves to agents with Tab" '^› *1 ' capture
-OUT send-keys -t "$SIDEBAR" Enter; sleep 0.8
-expect "rail enter opens the agent pane" '^agent$' "$(IN display -p -t Alpha '#{window_name}')"
+OUT send-keys -t "$SIDEBAR" Enter
+expect_soon "rail enter opens the agent pane" '^agent$' IN display -p -t Alpha '#{window_name}'
 
 "$BIN" down
 expect_soon "down killed the outer" '^gone$' server_state e2e-outer

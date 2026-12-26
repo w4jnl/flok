@@ -85,14 +85,14 @@ func runNav(cfg config.Config, cmd string, args []string) int {
 	switch cmd {
 	case "jump":
 		for i := range s.Agents {
-			if s.Agents[i].State == agent.Blocked {
+			if s.Agents[i].State == agent.Blocked && !s.Agents[i].Stale {
 				target = &s.Agents[i]
 				break
 			}
 		}
 		if target == nil {
 			for i := range s.Agents {
-				if s.Agents[i].State == agent.Done {
+				if s.Agents[i].State == agent.Done && !s.Agents[i].Stale {
 					target = &s.Agents[i]
 					break
 				}
@@ -232,7 +232,7 @@ func navAcrossHosts(cfg config.Config, cmd string, args []string) (int, bool) {
 	case "jump":
 		for _, want := range []agent.State{agent.Blocked, agent.Done} {
 			for i := range s.Agents {
-				if s.Agents[i].State == want {
+				if s.Agents[i].State == want && !s.Agents[i].Stale { // a lost host cannot be jumped to
 					target = &s.Agents[i]
 					break
 				}

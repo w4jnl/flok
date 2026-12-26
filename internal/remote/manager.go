@@ -990,11 +990,7 @@ func answerWait(a answer.Answer) time.Duration {
 	return d + time.Duration(files)*attachTimeout
 }
 
-// Unconfirmed starts the error of an answer that may have been typed all the same: the host
-// had it and did not say. Whoever shows it must not offer a plain "try again".
-const Unconfirmed = "sent, but not confirmed"
-
-func unconfirmed(why string) error { return errors.New(Unconfirmed + ": " + why) }
+func unconfirmed(why string) error { return errors.New(answer.Unconfirmed + ": " + why) }
 
 // attachTimeout bounds sending a file to a plain-mode host.
 const attachTimeout = 30 * time.Second

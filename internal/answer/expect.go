@@ -24,6 +24,11 @@ var (
 	ErrPermission = errors.New("not sent: the agent waits for a permission, and Enter after a text would pick the highlighted choice")
 )
 
+// Unconfirmed starts the error of an answer that may have been typed all the same: whoever had it
+// last did not say. The relay passes it on as unconfirmed, so the phone never offers a plain
+// "try again".
+const Unconfirmed = "sent, but not confirmed"
+
 // sinceSlack forgives the clock digits a phone drops when it echoes a time.
 const sinceSlack = time.Second
 

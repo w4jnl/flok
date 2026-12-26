@@ -65,6 +65,28 @@ type Host struct {
 	Front   bool   `json:"front"`   // its work pane is next to the sidebar
 }
 
+// StateLabel is a connection state in words, the same in the sidebar, the menus and the menu bar.
+func (h Host) StateLabel() string { return StateLabel(h.State) }
+
+// StateLabel is Host.StateLabel for a state on its own.
+func StateLabel(state string) string {
+	switch state {
+	case "disabled":
+		return "off"
+	case "auth":
+		return "needs auth"
+	case "hostkey":
+		return "host key"
+	case "noflok":
+		return "no flok"
+	case "oldflok":
+		return "old flok"
+	case "noserver":
+		return "no tmux server"
+	}
+	return state
+}
+
 type Snapshot struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	SidebarPID int       `json:"sidebar_pid"`

@@ -91,7 +91,7 @@ expect_soon "hide writes the hidden marker" '^1$' cat "$T/state/sidebar-hidden"
 "$BIN" toggle
 expect_soon "toggle while hidden unzooms" '^0$' OUT display -p -t "$RIGHT" '#{window_zoomed_flag}'
 expect_soon "un-hide clears the hidden marker" '^0$' cat "$T/state/sidebar-hidden"
-"$BIN" hide; "$BIN" hide; sleep 0.3
+"$BIN" hide; "$BIN" hide; sleep 0.3   # dwell: it ends where it began
 expect "hide twice shows again" '^0$' "$(OUT display -p -t "$RIGHT" '#{window_zoomed_flag}')"
 
 # focus toggles; prefix chords typed while the sidebar has focus are replayed into the work pane

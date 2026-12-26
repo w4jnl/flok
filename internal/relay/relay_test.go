@@ -163,7 +163,7 @@ func api(t *testing.T, srv *httptest.Server, token, method, path string, body an
 func TestRelayEndToEnd(t *testing.T) {
 	push := &fakePush{}
 	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, DataDir: t.TempDir(), Push: push, AnswerWait: 2 * time.Second,
-		Logf: t.Logf})
+		Logf: testLog(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func TestPrefsFilterAndSound(t *testing.T) {
 // phone's sound; settings come with the registration and through PUT …/prefs.
 func TestRelayPushesByPrefs(t *testing.T) {
 	push := &fakePush{}
-	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, DataDir: t.TempDir(), Push: push, Logf: t.Logf})
+	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, DataDir: t.TempDir(), Push: push, Logf: testLog(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +565,7 @@ func TestRelayPushesByPrefs(t *testing.T) {
 // every phone with what still waits and the badge; a burst of changes is one push.
 func TestRelaySyncsWhenAgentsStopWaiting(t *testing.T) {
 	push := &fakePush{}
-	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, Push: push, SyncDelay: 30 * time.Millisecond, Logf: t.Logf})
+	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, Push: push, SyncDelay: 30 * time.Millisecond, Logf: testLog(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -650,7 +650,7 @@ func TestOverviewCountsAndRanks(t *testing.T) {
 func TestLiveActivities(t *testing.T) {
 	push := &fakePush{}
 	s, err := New(Config{InstanceTokens: []string{"i"}, DeviceTokens: []string{"d"}, Push: push, LiveDelay: 10 * time.Millisecond,
-		QuietEnd: 150 * time.Millisecond, AgentLinger: time.Minute, EndRetry: 400 * time.Millisecond, EndGiveUp: 10 * time.Second, SyncDelay: time.Hour, Logf: t.Logf})
+		QuietEnd: 150 * time.Millisecond, AgentLinger: time.Minute, EndRetry: 400 * time.Millisecond, EndGiveUp: 10 * time.Second, SyncDelay: time.Hour, Logf: testLog(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -812,7 +812,7 @@ func TestLiveActivities(t *testing.T) {
 // and the app can see that); an instance without those features is told what it needs, before
 // anything is sent.
 func TestRelayLongTextAndFiles(t *testing.T) {
-	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, DataDir: t.TempDir(), AnswerWait: 2 * time.Second, Logf: t.Logf})
+	s, err := New(Config{InstanceTokens: []string{"inst-tok"}, DeviceTokens: []string{"dev-tok"}, DataDir: t.TempDir(), AnswerWait: 2 * time.Second, Logf: testLog(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -962,7 +962,7 @@ func TestRelayKeepsKnownFeatures(t *testing.T) {
 func TestLiveEndGivesUp(t *testing.T) {
 	push := &fakePush{}
 	s, err := New(Config{InstanceTokens: []string{"i"}, DeviceTokens: []string{"d"}, Push: push, LiveDelay: 10 * time.Millisecond,
-		QuietEnd: 50 * time.Millisecond, EndRetry: 60 * time.Millisecond, EndGiveUp: 250 * time.Millisecond, SyncDelay: time.Hour, Logf: t.Logf})
+		QuietEnd: 50 * time.Millisecond, EndRetry: 60 * time.Millisecond, EndGiveUp: 250 * time.Millisecond, SyncDelay: time.Hour, Logf: testLog(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

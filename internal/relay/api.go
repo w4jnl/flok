@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -87,9 +88,15 @@ func (s *Server) handleInstances(w http.ResponseWriter, r *http.Request) {
 
 // unconfirmedError is an answer that went out to the instance and never got its ack: it may have been
 // typed or not, so the phone must not simply send it again.
-type unconfirmedError struct{ instance string }
+type unconfirmedError struct {
+	instance string
+	text     string // the instance's own words, when it was one of its hosts that did not say
+}
 
 func (e unconfirmedError) Error() string {
+	if e.text != "" {
+		return e.text + ": look at the agent before sending again"
+	}
 	return "sent, but " + e.instance + " did not confirm it: look at the agent before sending again"
 }
 
@@ -145,7 +152,9 @@ func (s *Server) request(t *tenant, instance string, f wire.Frame) error {
 	case out := <-ch:
 		switch {
 		case out.lost:
-			return unconfirmedError{instance}
+			return unconfirmedError{instance: instance}
+		case strings.HasPrefix(out.errText, answer.Unconfirmed):
+			return unconfirmedError{instance: instance, text: out.errText}
 		case out.errText != "":
 			return errors.New(out.errText)
 		}
@@ -154,7 +163,7 @@ func (s *Server) request(t *tenant, instance string, f wire.Frame) error {
 		s.mu.Lock()
 		delete(in.pending, id)
 		s.mu.Unlock()
-		return unconfirmedError{instance}
+		return unconfirmedError{instance: instance}
 	}
 }
 

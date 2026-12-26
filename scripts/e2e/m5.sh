@@ -14,19 +14,19 @@ if [ "$(outer_env)" = "FLOK_OUTER_SOCKET=$OUTER_SOCK" ]; then ok "inner server h
 # the sidebar width is pinned: window resizes (window manager moving the terminal) must not scale it
 if tmux_at_least 2 9; then   # resize-window exists from tmux 2.9
 OUT resize-window -t flok -x 120 -y 40; sleep 0.4
-OUT resize-window -t flok -x 320 -y 80; sleep 0.4
+OUT resize-window -t flok -x 320 -y 80; sleep 0.4   # dwell: the width must hold
 expect "sidebar stays 28 columns after window resizes" '^28$' "$(OUT display -p -t "$SIDEBAR" '#{pane_width}')"
 expect "sidebar is still the left pane" '^0$' "$(OUT display -p -t "$SIDEBAR" '#{pane_left}')"
 "$BIN" toggle; sleep 0.4
-OUT resize-window -t flok -x 200 -y 60; sleep 0.4
+OUT resize-window -t flok -x 200 -y 60; sleep 0.4   # dwell: the width must hold
 expect "rail width is pinned too" '^6$' "$(OUT display -p -t "$SIDEBAR" '#{pane_width}')"
-"$BIN" toggle; sleep 0.4
-expect "toggle back to full" '^28$' "$(OUT display -p -t "$SIDEBAR" '#{pane_width}')"
+"$BIN" toggle
+expect_soon "toggle back to full" '^28$' OUT display -p -t "$SIDEBAR" '#{pane_width}'
 "$BIN" hide; sleep 0.4
-OUT resize-window -t flok -x 260 -y 70; sleep 0.4
+OUT resize-window -t flok -x 260 -y 70; sleep 0.4   # dwell: it must stay hidden
 expect "resize while hidden keeps it hidden" '^1$' "$(OUT display -p -t "$RIGHT" '#{window_zoomed_flag}')"
-"$BIN" hide; sleep 0.4
-expect "unhide restores the pinned width" '^28$' "$(OUT display -p -t "$SIDEBAR" '#{pane_width}')"
+"$BIN" hide
+expect_soon "unhide restores the pinned width" '^28$' OUT display -p -t "$SIDEBAR" '#{pane_width}'
 else echo "skip  width pinning checks (resize-window needs tmux 2.9, have $TMUX_VER)"; fi
 OTHER=Alpha; [ "$SESS" = Alpha ] && OTHER=Beta
 

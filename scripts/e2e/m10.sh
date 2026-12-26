@@ -208,7 +208,7 @@ expect "right_pane is beta's pane" "^$BETA_PANE\$" "$(rt "r['right_pane']")"
 expect "local_pane remembers the local loop" "^$RIGHT\$" "$(rt "r.get('local_pane','')")"
 expect "beta's pane sits in window 0" "$BETA_PANE" "$(OUT list-panes -t flok:0 -F '#{pane_id}')"
 expect "the local pane is parked in beta's window" "$RIGHT" "$(OUT list-panes -t "$BETA_WIN" -F '#{pane_id}')"
-sleep 1.5   # the swap's pane bookkeeping runs after it; it must not adopt the local pane as beta's
+sleep 1.5   # dwell: the swap's pane bookkeeping runs after it; it must not adopt the local pane as beta's
 expect "beta's pane stays recorded as beta's" "^$BETA_PANE\$" "$(rt "r['hosts']['beta']['pane']")"
 expect "local_pane stays the local pane" "^$RIGHT\$" "$(rt "r.get('local_pane','')")"
 expect "the sidebar keeps its width" "^$(python3 -c "import json;print(json.load(open('$RT'))['full_width'])")\$" "$(OUT display -p -t "$SIDEBAR" '#{pane_width}')"
@@ -301,7 +301,7 @@ expect "still one parked window per host" '^1 1$' "$(OUT list-windows -t flok -F
 for _ in $(seq 1 30); do tmux -L e2e-beta display -p '#{window_name}' | grep -q agent && break; sleep 0.1; done
 expect "... and lands on its window" '^agent$' "$(tmux -L e2e-beta display -p '#{window_name}')"
 "$BIN" next
-sleep 0.6
+sleep 0.6   # dwell: the front must not have moved
 expect "next walks the front host only" '^beta$' "$(rt "r.get('front_host','')")"
 expect "front_host is published for the menu bar" '"front_host": "beta"' "$(cat "$SNAP")"
 
