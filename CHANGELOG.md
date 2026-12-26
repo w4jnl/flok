@@ -4,7 +4,10 @@ User-facing changes per release, newest first. `scripts/release.sh` refuses to t
 that has no section here and uses the section as the GitHub release notes, so every release
 updates this file first. Dates are the tag dates.
 
-## Unreleased
+## 0.15.0 (2026-12-26)
+
+Update every part for all of it: flok on each Mac and host, the relay and the app. Older ones keep
+working together, without the new checks.
 
 **Answers from the phone**
 
