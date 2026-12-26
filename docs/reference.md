@@ -30,7 +30,8 @@ flok keys [--print [--filter q]]   keybinds help; --print dumps it as text
 flok explain [pane ...]     which screen-detection rules match agent panes
 flok install [--config] [--claude] [--copilot] [--tmux-conf]   config.toml, the hooks, a starter tmux.conf
                             when there is none; [--tmux] prints the optional key snippet
-flok doctor                 checks tmux, hooks, sounds, the outer session and every remote host
+flok install --remove [--claude] [--copilot]   take flok's hooks out again; names the tmux.conf lines to delete
+flok doctor                 checks tmux, config.toml, hooks, sounds, the outer session and every remote host
 flok completion bash|zsh
 flok host add [<name>] <user@host|ssh alias> [--mode full|plain] [--socket name] [--session name]
               [--flok /path/to/flok] [--term name] [--disabled] [--install [--hooks]]   register a remote host
@@ -48,10 +49,17 @@ flok-relay tail -url <relay> -token <device token> [-subscribe inst:%12] [-answe
 flok-relay token | tenants | instances | phones [-data /data] | pin | health [-url …] | version   (the listings read the relay's files)
 ```
 
+`--help` (or `-h`) after any command prints its usage and does nothing else. An unknown command or
+flag exits 2, a command that could not do its work exits 1.
+
 ## Configuration
 
 `~/.config/flok/config.toml`; every key is optional, defaults shown. `flok install` writes this file
 with everything commented out if it does not exist; `flok reload` applies edits.
+A key flok does not know and a value it cannot use (the default counts then) are warnings: in `flok
+doctor`, on stderr of `flok up` and in the sidebar's footer. A file that does not parse at all stops
+`flok up`; what already runs is not hurt by it: the hooks go on with the defaults (one line in
+`hook.log`), `flok reload` refuses and the sidebar keeps the configuration it has.
 
 ```toml
 [inner]
@@ -136,7 +144,7 @@ blink = true                # while an agent waits on you the icon blinks (outli
 badge = true                # "● N" for agents waiting for you (icon gains a dot too)
 focus = "auto"              # click-to-return: auto | aerospace | applescript | none | "shell command"
 app = ""                    # terminal to focus; empty = the one `flok up` ran in (TERM_PROGRAM)
-max_rows = 16
+max_rows = 16               # agents in the dropdown; the rest is one "+N more" row
 editor = ""                 # "Edit config…" in the bar: "nvim" opens it in a new tmux window; "" = `open`
 
 [keep_awake]                # macOS: `flok keep-awake` / the menu bar's "Keep awake" row
@@ -236,7 +244,7 @@ brand = "#12999D"
 | `~/.local/state/flok/hosts/<name>/notes-cursor` | the newest record imported from that host; the host resends what changed after it |
 | `~/.local/state/flok/runtime.json` | the running outer session: panes, sockets, client tty, terminal app |
 | `~/.local/state/flok/snapshot.json` | the sidebar's merged view, read by flok-bar |
-| `~/.local/state/flok/flok-bar.pid` | the menu bar process started by `flok up` |
+| `~/.local/state/flok/flok-bar.pid` | the running menu bar process, written by itself; `flok-bar.lock` is held while it runs |
 | `~/.local/state/flok/keep-awake` | `1` while `flok keep-awake` asks the sidebar to keep the Mac awake |
 | `~/.local/state/flok/link-off` | `1` while `flok link off` keeps the relay link switched off (kept across sessions) |
 | `~/.local/state/flok/keys.json` | the keys the sidebar bound in your tmux for this session, and what `all` replaced |
@@ -247,11 +255,16 @@ brand = "#12999D"
 | `~/.local/state/flok/requests/` | one-shot commands for the running sidebar (`flok goto beta:%12`, `flok host front`, `flok phone …`, `flok link approve`, `flok tenant …`) |
 | `~/.local/state/flok/replies/` | the sidebar's answers to `flok phone`, `flok link approve\|list\|forget` and `flok tenant`, one file per request, swept |
 | `~/.local/state/flok/link.json` | this flok's own key to the relay and what it joined as (`flok link join`; 0600); wins over `[link]` in config.toml until `flok link leave` |
+| `~/.local/state/flok/link-admin` | the relay admin token `flok link admin` keeps (0600); wins over `[link] admin` |
+| `~/.local/state/flok/hook.log` | what went wrong in a hook, which itself stays silent |
+| `~/.local/state/flok/config-error` | which state of a broken config.toml `hook.log` already names, so that it is said once |
 | `~/.local/state/flok/serve.lock`, `served` | on a served host: the lock `flok serve` holds and who holds it |
 | `~/.claude/settings.json` | the hook entries `flok install --claude` adds (a backup is written) |
 | `~/.copilot/hooks/flok.json` | the Copilot CLI hook file |
 
-`FLOK_CONFIG` and `FLOK_STATE` override the two locations.
+`FLOK_CONFIG` and `FLOK_STATE` override the two locations. The state directory is 0700 and a new
+config.toml 0600, since both may hold a token; `flok doctor` warns when others can read a
+config.toml with one in it.
 
 ## Environment
 

@@ -4,6 +4,16 @@
 
 - `flok doctor` first. It reports the binary path the hooks use, missing hooks, which keys flok
   has in your tmux, the manifests and whether the outer is running.
+- `flok up` refuses with `config.toml: …`: the file does not parse, the message names the line.
+  `flok edit-config` opens it, `flok doctor` and `flok down` work meanwhile, and so do the hooks and
+  a sidebar that already runs. `no such key` or `is none of` in the footer or in `flok doctor` is a
+  misspelt key or value; that one line has no effect, the rest of the file has.
+- `prefix o` still goes to tmux's next pane, `prefix ?` to its key list: those are tmux's own, and
+  flok leaves them alone unless `bind = "all"` is set under `[keys]` ([Keys](keys.md)).
+- Copilot CLI refused every tool after flok was removed or moved: hooks written before this was
+  fixed fail closed. `flok install --copilot` writes the safe form, `flok doctor` says when that
+  is due; without a flok, delete `~/.copilot/hooks/flok.json`.
+- A click in the menu bar did nothing: the first row of the dropdown says why for a minute.
 - The footer says `older tmux snippet: A → prev`: your tmux.conf still carries a flok snippet from
   before the menus. Replace it with the one `flok install --tmux` prints, or drop it and let the
   sidebar bind the keys itself.
@@ -48,3 +58,17 @@
   connected (a `–` at the end of the `[flok]` line means switched off: `prefix U`), `flok doctor`
   why it is refused or out of reach. `flok-relay tail -url … -token <phone token>` shows what
   the relay would send the app; `curl https://<relay>/healthz` names the relay's version.
+
+## Uninstalling
+
+```sh
+flok down                 # ends the sidebar and gives your tmux its keys back
+flok install --remove     # takes flok's hooks out of Claude Code's settings.json and deletes Copilot's flok.json
+brew uninstall flok       # or: rm ~/.local/bin/flok ~/.local/bin/flok-bar
+rm -r ~/.config/flok ~/.local/state/flok
+```
+
+`--remove` keeps a backup of `settings.json` next to it, touches no hook but flok's own, and lists
+the lines in your tmux.conf that run flok, if you pasted a snippet: flok never edits that file, so
+delete them yourself. With a relay joined, `flok link leave` first, or `flok link forget <name>` from
+another member, so that its key is gone from the relay as well. Restart the agents that are running.
