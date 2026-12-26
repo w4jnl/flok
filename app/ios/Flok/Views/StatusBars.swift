@@ -54,14 +54,20 @@ struct PermissionBanner: View {
     @State private var sending = false
     @State private var answered = false
 
+    /// Too long to stand there whole: it scrolls, and a line says so, as the part below the fold
+    /// may be the one that matters.
+    private func long(_ detail: String) -> Bool {
+        detail.count > (compact ? 50 : 140) || detail.filter { $0 == "\n" }.count > (compact ? 0 : 3)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let detail = prompt.detail {
                 let words = Text(detail).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Group { // what is approved is read whole: a long command scrolls, it is never cut
-                    if compact || detail.count > 140 || detail.filter({ $0 == "\n" }).count > 3 {
-                        ScrollView { words }.frame(height: compact ? 44 : 130)
+                    if long(detail) {
+                        ScrollView { words }.frame(height: compact ? 44 : 130).scrollIndicatorsFlash(onAppear: true)
                     } else {
                         words.fixedSize(horizontal: false, vertical: true)
                     }
@@ -69,6 +75,9 @@ struct PermissionBanner: View {
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(UIColor.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+            }
+            if let detail = prompt.detail, long(detail) {
+                Text("Long command: scroll to read all of it.").font(.caption).foregroundStyle(.secondary)
             }
             if prompt.cut {
                 Text("Cut short here; the whole of it is on the screen.").font(.caption).foregroundStyle(.secondary)
