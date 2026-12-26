@@ -187,6 +187,10 @@ type Config struct {
 	Notify    Notify    `toml:"notify"`
 	Link      Link      `toml:"link"`
 	Notes     Notes     `toml:"notes"`
+
+	// Warnings is what Load found wrong but could live with: keys flok does not know and values
+	// outside a fixed set (the default stands in). doctor, flok up and the sidebar's footer show them.
+	Warnings []string `toml:"-"`
 }
 
 // Notes is the session reports into nt: the hook keeps a journal per session and hands it to
@@ -246,19 +250,26 @@ func Default() Config {
 	}
 }
 
-// Load reads path on top of Default(). A missing file is not an error.
+// Load reads path on top of Default(). A missing file is not an error. A file that does not parse
+// is one, and the Config returned with it is the plain defaults, never half of the file.
 func Load(path string) (Config, error) {
 	cfg := Default()
 	if path == "" {
 		path = ConfigFile()
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return cfg, nil
+		return cfg.expanded(), nil
 	}
-	if _, err := toml.DecodeFile(path, &cfg); err != nil {
-		return cfg, err
+	md, err := toml.DecodeFile(path, &cfg)
+	if err != nil {
+		return Default().expanded(), err
 	}
-	cfg.Outer.ExtraConf = ExpandHome(cfg.Outer.ExtraConf)
-	cfg.Agents.ManifestDir = ExpandHome(cfg.Agents.ManifestDir)
-	return cfg, nil
+	cfg.Warnings = append(unknownKeys(md), cfg.checkValues()...)
+	return cfg.expanded(), nil
+}
+
+func (c Config) expanded() Config {
+	c.Outer.ExtraConf = ExpandHome(c.Outer.ExtraConf)
+	c.Agents.ManifestDir = ExpandHome(c.Agents.ManifestDir)
+	return c
 }

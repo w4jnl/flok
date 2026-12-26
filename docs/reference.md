@@ -85,6 +85,8 @@ registry_poll_ms = 10000    # `claude agents --json` costs ~0.2 s CPU: polled at
                             # Claude turn/prompt is open or a pane lacks hooks, otherwise once a minute
 screen_poll_ms = 2000
 capture_lines = 0           # extra scrollback lines for screen rules (0 = visible screen only)
+stale_working_min = 30      # a row paused for background work looks idle by design; after this many minutes
+                            # that is no longer trusted, and an idle screen turns the row idle
 
 [agents]
 enabled = ["claude", "copilot"]
@@ -153,6 +155,8 @@ multiplex = true            # one ControlMaster connection per host, shared by t
 session = "main"            # a host whose tmux is not running gets this session from its work pane
 keys = true                 # bind flok's keys (prefix b B g o a u U, the menus A S @, N P O F1…F9) in a
                             # host's tmux while connected
+prefix = true               # a connected host's tmux also takes your local prefix; its own moves to prefix2, so
+                            # both work there, and it comes back on disconnect
 remote_path = "/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/opt/local/bin"
                             # appended to PATH for every command flok runs on a host: a non-interactive
                             # ssh shell sees only the system PATH (Homebrew's tmux would be invisible)
@@ -178,8 +182,20 @@ token = ""                  # one of the relay's instance_tokens (flok-relay tok
 admin = ""                  # one of the relay's admin_tokens: this flok may manage the relay's tenants (flok tenant), whichever way it links; alone, it links too; flok link admin keeps it out of this file
 pin = ""                    # the relay's key (flok-relay pin): the link runs inside TLS to it, unreadable to a proxy that inspects HTTPS
 
-[theme]                     # Dracula by default; state tokens may name a colour or a hex value
+[theme]                     # the dark palette, Dracula by default
 mode = "auto"               # auto: follow the terminal's background, asked at `flok up` | dark | light
+bg = "#282a36"
+current_line = "#44475a"    # the row you are on, borders
+fg = "#f8f8f2"
+comment = "#6272a4"         # muted text
+cyan = "#8be9fd"
+green = "#50fa7b"
+orange = "#ffb86c"
+pink = "#ff79c6"
+purple = "#bd93f9"
+red = "#ff5555"
+yellow = "#f1fa8c"
+                            # the state colours name one of the above, or are a hex value of their own
 working = "cyan"
 blocked = "orange"
 done = "green"
@@ -187,6 +203,21 @@ idle = "comment"
 brand = "#3FD0D4"           # wordmark / rail mark accent
 
 [theme.light]               # palette for light terminals (Dracula's Alucard); same keys as [theme]
+bg = "#fffbeb"
+current_line = "#cfcfde"
+fg = "#1f1f1f"
+comment = "#635d97"
+cyan = "#036a96"
+green = "#14710a"
+orange = "#a34d14"
+pink = "#a3144d"
+purple = "#644ac9"
+red = "#cb3a2a"
+yellow = "#846e15"
+working = "cyan"
+blocked = "orange"
+done = "green"
+idle = "comment"
 brand = "#12999D"
 ```
 
