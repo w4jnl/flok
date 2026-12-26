@@ -104,6 +104,7 @@ func Serve(ctx context.Context, d ServeDeps) error {
 	inDone := make(chan error, 1)
 	go func() {
 		r := proto.NewReader(d.In)
+		r.Max = proto.MaxAnswerLine // an answer's files come as one frame (FeatureBigFrames)
 		r.Noise = func(l string) { debugf("noise: %s", l) }
 		for {
 			f, err := r.Next()
@@ -118,11 +119,13 @@ func Serve(ctx context.Context, d ServeDeps) error {
 			}
 		}
 	}()
-	enqueue := func(f func()) {
+	enqueue := func(f func()) bool {
 		select {
 		case cmds <- f:
+			return true
 		default:
 			debugf("command dropped: poller busy")
+			return false
 		}
 	}
 
@@ -151,19 +154,11 @@ func Serve(ctx context.Context, d ServeDeps) error {
 			tails[pane] = sub
 		}
 		if sub.tail == nil {
-			a, ok := records()[pane]
-			note := ""
-			switch {
-			case ok && a.Transcript != "":
-				sub.tail = feed.NewTail(a.Transcript)
-			case ok && a.Kind == "copilot":
-				note = "Copilot CLI keeps no transcript flok can read; the screen is shown instead"
-			case !ok:
-				note = "no feed without hooks (flok install); the screen is shown instead"
-			default:
-				note = "no transcript named yet: the agent's next event names it; the screen is shown instead"
-			}
-			if sub.tail == nil {
+			a, hooked := records()[pane]
+			path, note := FeedSource(a, hooked)
+			if path != "" {
+				sub.tail = feed.NewTail(path)
+			} else {
 				if note != sub.note {
 					sub.note = note
 					_ = write(proto.Frame{Type: proto.TypeFeed, Feed: &feed.Feed{Pane: pane, Reset: true, Note: note}})
@@ -218,11 +213,11 @@ func Serve(ctx context.Context, d ServeDeps) error {
 			cmp := ps
 			cmp.TakenAt = time.Time{}
 			body, _ := json.Marshal(cmp)
-			if bytes.Equal(body, lastBody) {
+			if bytes.Equal(body, lastBody) && lastPollErr == "" {
 				last = ps
 				continue
 			}
-			lastBody = body
+			lastBody, lastPollErr = body, "" // after a poll error the same view is news: the tmux is back
 			if err := sendSnap(ps); err != nil {
 				return err
 			}
@@ -259,19 +254,22 @@ func Serve(ctx context.Context, d ServeDeps) error {
 		case <-notesTick.C:
 			sendReports()
 		case <-tick.C:
-			if lastBody != nil && time.Since(lastSent) >= hb {
+			// a tmux that is not running (yet) for this user: tell the local side why there is
+			// nothing to show, once per change, and send no heartbeat: it would repeat a view
+			// that is over and take the error back
+			if e := p.PollError(); e != nil {
+				if e.Error() != lastPollErr {
+					lastPollErr = e.Error()
+					_ = write(proto.Frame{Type: proto.TypeError, Error: "poll: " + lastPollErr})
+				}
+				continue
+			}
+			if lastBody != nil && (lastPollErr != "" || time.Since(lastSent) >= hb) {
 				if err := sendSnap(last); err != nil {
 					return err
 				}
 			}
-			// a tmux that is not running (yet) for this user: tell the local side why there is
-			// nothing to show, once per change
-			if e := p.PollError(); e != nil && e.Error() != lastPollErr {
-				lastPollErr = e.Error()
-				_ = write(proto.Frame{Type: proto.TypeError, Error: "poll: " + lastPollErr})
-			} else if e == nil {
-				lastPollErr = ""
-			}
+			lastPollErr = ""
 		case f := <-frames:
 			switch f.Type {
 			case proto.TypePing:
@@ -286,6 +284,9 @@ func Serve(ctx context.Context, d ServeDeps) error {
 			case proto.TypeVisible:
 				if d.Store != nil {
 					_ = d.Store.SetTerminalFocus(f.On)
+				}
+				if opt := f.Client; tmux.ValidClientOption(opt) {
+					enqueue(func() { p.SetClientOption(opt) })
 				}
 			case proto.TypeNotes: // the local side claims this host's session reports, or lets go
 				if d.Store == nil || f.Name == "" {
@@ -330,7 +331,7 @@ func Serve(ctx context.Context, d ServeDeps) error {
 					continue
 				}
 				a, id := *f.Answer, f.ID
-				enqueue(func() {
+				if !enqueue(func() {
 					var save answer.Saver
 					if d.Store != nil {
 						save = answer.DirSaver(AttachDir(d.Store.Dir))
@@ -343,7 +344,9 @@ func Serve(ctx context.Context, d ServeDeps) error {
 						p.MarkSeen(a.Pane)
 					}
 					_ = write(ack)
-				})
+				}) {
+					_ = write(proto.Frame{Type: proto.TypeAck, ID: id, Error: "not sent: this host is busy, try again"})
+				}
 			case proto.TypeCapture:
 				pane := f.Pane
 				if pane == "" {
@@ -385,6 +388,32 @@ func Serve(ctx context.Context, d ServeDeps) error {
 	}
 }
 
+// FeedSource says where an agent's feed for the phone is read from: its transcript's path, or
+// the note to send instead of a feed while there is none. hooked is whether a hook record
+// exists for the pane. The sidebar asks for its own panes, a serve for the host's.
+func FeedSource(a agent.Agent, hooked bool) (path, note string) {
+	switch {
+	case a.Transcript != "":
+		return a.Transcript, ""
+	case a.Kind == "copilot":
+		return "", "Copilot CLI keeps no transcript flok can read; the screen is shown instead"
+	case !hooked:
+		return "", "no feed without hooks (flok install); the screen is shown instead"
+	}
+	return "", "no transcript named yet: the agent's next event names it; the screen is shown instead"
+}
+
+// paneLocks serializes the answers into one pane, by server and pane: two phones answering at
+// once must not mix their keys, and the second is checked only when the first is typed.
+var paneLocks sync.Map
+
+func lockPane(c tmux.Client, pane string) (unlock func()) {
+	l, _ := paneLocks.LoadOrStore(c.Label()+" "+pane, &sync.Mutex{})
+	mu := l.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // TypeAnswer types an answer into an agent pane of the server c shows in snap: the answer is
 // checked (answer.Normalize) and the pane must be one of the agents', nothing else is ever
 // typed. Files are saved through save first (the attach directory of the state dir the agent's
@@ -406,6 +435,7 @@ func TypeAnswer(c tmux.Client, snap merge.Snapshot, a answer.Answer, save answer
 	if !found {
 		return errors.New("no agent in pane " + a.Pane)
 	}
+	defer lockPane(c, a.Pane)()
 	if err := answer.Check(a, ag.State, ag.Reason, ag.StateSince); err != nil {
 		return err
 	}

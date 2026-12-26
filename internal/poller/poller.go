@@ -37,6 +37,10 @@ type Deps struct {
 	Adapters  []agent.Adapter
 	BranchOf  func(string) string
 	ClientTTY string // the client whose view decides focus; "" = the most recently active one
+	// ClientOption names the tmux option that holds the tty of the client to drive (a host's
+	// work pane leaves it there, see remote.ClientOption); while that client is attached it
+	// wins over ClientTTY. "" = none.
+	ClientOption string
 	// Sound is called for a sound-worthy transition that passed the rate limit; nil = silent.
 	// The sidebar plays it, a serve session forwards it.
 	Sound func(pane, kind string)
@@ -190,6 +194,10 @@ func (p *Poller) Prime(snap tmux.Snapshot, raw string) { p.tmuxSnap, p.lastRaw =
 // window_zoomed_flag beat a stale sidebar-hidden marker), so a Rebuild replays the truth.
 func (p *Poller) SetHidden(hidden bool) { p.lastHidden = hidden }
 
+// SetClientOption changes Deps.ClientOption from the loop's goroutine: a serve learns it from
+// the local side.
+func (p *Poller) SetClientOption(name string) { p.d.ClientOption = name }
+
 // MarkSeen records that the user looked at a pane: in the tracker (this poll) and the store.
 func (p *Poller) MarkSeen(pane string) {
 	p.tracker.MarkSeen(pane)
@@ -200,9 +208,9 @@ func (p *Poller) MarkSeen(pane string) {
 
 // Poll takes a tmux snapshot and the store's markers; the returned function does the work.
 func (p *Poller) Poll() func() SnapshotMsg {
-	c, store := p.d.Tmux, p.d.Store
+	c, store, opt := p.d.Tmux, p.d.Store, p.d.ClientOption
 	return func() SnapshotMsg {
-		s, raw, err := tmux.TakeSnapshotRaw(c)
+		s, raw, err := tmux.TakeSnapshotFor(c, opt)
 		msg := SnapshotMsg{Snap: s, Raw: raw, Err: err}
 		if store != nil {
 			msg.Hook, msg.Seen = store.LoadAgents(), store.LoadSeen()
@@ -280,7 +288,11 @@ func (p *Poller) ApplySnapshot(msg SnapshotMsg, force bool) (merged bool) {
 		progress[pane.ID] = rules.OSCProgress(pane.PBState, pane.PBProgress)
 	}
 	p.titles, p.progress = titles, progress
-	p.snap = p.tracker.Build(merge.Inputs{Tmux: msg.Snap, ClientTTY: p.d.ClientTTY, Adapters: p.d.Adapters, SessionOrder: p.d.Cfg.Sidebar.SessionOrder,
+	tty := p.d.ClientTTY
+	if own := msg.Snap.OwnClient(); own != "" {
+		tty = own
+	}
+	p.snap = p.tracker.Build(merge.Inputs{Tmux: msg.Snap, ClientTTY: tty, Adapters: p.d.Adapters, SessionOrder: p.d.Cfg.Sidebar.SessionOrder,
 		BranchOf: p.d.BranchOf, BranchFromSessionPath: p.d.Cfg.Sidebar.BranchSource == "session_path",
 		Hook: msg.Hook, Seen: msg.Seen, Registry: p.registry, RegistrySeq: p.registrySeq, RegistryAt: p.registryAt,
 		Screen: p.screen, ScreenSeq: p.screenSeq, ScreenAt: p.screenAt, TerminalUnfocused: msg.Unfocused, AgentOrder: p.d.Cfg.Sidebar.AgentOrder,

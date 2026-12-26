@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/w4jnl/flok/internal/feed"
 	"io"
 	"time"
@@ -25,6 +24,9 @@ const (
 	Version = 1
 	// MaxLine bounds one frame; a snapshot of a busy server is a few hundred KB.
 	MaxLine = 4 << 20
+	// MaxAnswerLine bounds a frame to a host whose serve advertises FeatureBigFrames: an answer
+	// carries its files as base64, a few photos are more than MaxLine.
+	MaxAnswerLine = answer.MaxBody + 1<<20
 )
 
 // Frame types. Remote to local: hello, snap, event, pong, error. Local to remote: goto, seen,
@@ -61,10 +63,13 @@ type Frame struct {
 	Goto  *Goto     `json:"goto,omitempty"`
 	Pane  string    `json:"pane,omitempty"` // seen
 	On    bool      `json:"on,omitempty"`   // visible
-	Cmd   string    `json:"cmd,omitempty"`  // request: toggle | hide | focus | jump | next | prev | keep-awake | host …
-	Text  string    `json:"text,omitempty"` // notify
-	Key   string    `json:"key,omitempty"`  // prefix: a tmux key name such as C-a
-	Keys  []KeyBind `json:"keys,omitempty"` // prefix: the mapped keys ([keys] map) the host's tmux binds as well
+	// visible: the tmux option in which the local side's work pane leaves its client's tty
+	// (ClientOption), so the serve drives that client and not another one attached there
+	Client string    `json:"client,omitempty"`
+	Cmd    string    `json:"cmd,omitempty"`  // request: toggle | hide | focus | jump | next | prev | keep-awake | host …
+	Text   string    `json:"text,omitempty"` // notify
+	Key    string    `json:"key,omitempty"`  // prefix: a tmux key name such as C-a
+	Keys   []KeyBind `json:"keys,omitempty"` // prefix: the mapped keys ([keys] map) the host's tmux binds as well
 	// answer / ack: what to type into which pane, the request id and its outcome; capture /
 	// screen: the pane (Pane, On) and its text
 	ID     string         `json:"id,omitempty"`
@@ -121,10 +126,13 @@ const (
 	FeatureNotes = "notes"
 	// FeatureFeed: streams a captured pane's feed (feed frames) besides its screen.
 	FeatureFeed = "feed"
+	// FeatureBigFrames: reads frames of up to MaxAnswerLine; an older serve ends the session
+	// over anything beyond MaxLine.
+	FeatureBigFrames = "big-frames"
 )
 
 // ServeFeatures is what this flok's serve advertises.
-var ServeFeatures = []string{FeatureKeys, FeaturePrefix, FeatureNotify, FeatureKeyMap, FeatureAnswer, FeatureLongText, FeatureFiles, FeatureForm, FeatureNotes, FeatureFeed}
+var ServeFeatures = []string{FeatureKeys, FeaturePrefix, FeatureNotify, FeatureKeyMap, FeatureAnswer, FeatureLongText, FeatureFiles, FeatureForm, FeatureNotes, FeatureFeed, FeatureBigFrames}
 
 // Has says whether the hello advertised a feature.
 func (h *Hello) Has(feature string) bool {
@@ -225,14 +233,15 @@ func Write(w io.Writer, f Frame) error {
 	return err
 }
 
-// ErrLineTooLong is returned for a frame over MaxLine; the stream is unusable after it.
-var ErrLineTooLong = errors.New("frame exceeds " + fmt.Sprint(MaxLine) + " bytes")
+// ErrLineTooLong is returned for a frame over the reader's limit; the stream is unusable after it.
+var ErrLineTooLong = errors.New("frame exceeds the size limit")
 
 // Reader parses frames. Lines that are not JSON objects are skipped (a chatty remote shell
 // profile prints before flok starts) and handed to Noise when set.
 type Reader struct {
 	r     *bufio.Reader
 	Noise func(line string)
+	Max   int // the longest frame it takes; 0 = MaxLine
 }
 
 func NewReader(r io.Reader) *Reader { return &Reader{r: bufio.NewReaderSize(r, 64<<10)} }
@@ -267,6 +276,10 @@ func (r *Reader) Next() (Frame, error) {
 
 func (r *Reader) line() ([]byte, error) {
 	var buf []byte
+	max := r.Max
+	if max <= 0 {
+		max = MaxLine
+	}
 	for {
 		part, isPrefix, err := r.r.ReadLine()
 		if err != nil {
@@ -276,7 +289,7 @@ func (r *Reader) line() ([]byte, error) {
 			return nil, err
 		}
 		buf = append(buf, part...)
-		if len(buf) > MaxLine {
+		if len(buf) > max {
 			return nil, ErrLineTooLong
 		}
 		if !isPrefix {

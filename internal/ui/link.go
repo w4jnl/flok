@@ -492,16 +492,14 @@ func (m *Model) feedSubs() tea.Cmd {
 			note = "no feed from a plain-mode host; the screen is shown instead"
 		case !found:
 			continue
-		case a.Transcript != "":
-			sub.tail = feed.NewTail(a.Transcript)
-			jobs = append(jobs, job{ref, sub.tail})
-			continue
-		case a.Kind == "copilot":
-			note = "Copilot CLI keeps no transcript flok can read; the screen is shown instead"
-		case !a.HasHooks:
-			note = "no feed without hooks (flok install); the screen is shown instead"
 		default:
-			note = "no transcript named yet: the agent's next event names it; the screen is shown instead"
+			path, why := remote.FeedSource(a, a.HasHooks)
+			if path != "" {
+				sub.tail = feed.NewTail(path)
+				jobs = append(jobs, job{ref, sub.tail})
+				continue
+			}
+			note = why
 		}
 		if note != sub.note {
 			sub.note = note
