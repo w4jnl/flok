@@ -263,7 +263,7 @@ OLD_PID=$(json "$SNAP" "s['sidebar_pid']")
 "$BIN" reload
 wait_json "$SNAP" "s['sidebar_pid'] != $OLD_PID and s.get('link')" 15 || true
 expect "a reloaded sidebar starts with the link off" '^off$' "$(json "$SNAP" "s['link']['state']")"
-sleep 1   # a negative check: nothing dials the relay meanwhile
+sleep 1   # dwell: a negative check: nothing dials the relay meanwhile
 expect "... and never dials the relay" "^$ONLINE\$" "$(grep -c 'instance e2e online' "$RELAY_LOG" || true)"
 OUT send-keys -t "$RIGHT" C-b; sleep 0.3; OUT send-keys -t "$RIGHT" U   # the key the sidebar bound in the inner
 expect_soon -t 10 "prefix U switches it on again" '^connected$' json "$SNAP" "s['link']['state']"
