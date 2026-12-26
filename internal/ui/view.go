@@ -297,10 +297,7 @@ func (m Model) spaceRow(i, w int) string {
 	s := m.snap.Spaces[i]
 	sel := m.panel == panelSpaces && m.cursor[panelSpaces] == i
 	base, lead := m.rowFrame(sel, s.Current)
-	glyph, col := "○", t.Comment
-	if s.AgentCount > 0 {
-		glyph, col = t.Glyph(s.Rollup, m.frame), t.StateColor(s.Rollup)
-	}
+	glyph, col := m.sessionGlyph(s)
 	nameStyle := base.Foreground(t.FG)
 	if sel && m.focused {
 		nameStyle = nameStyle.Foreground(t.Pink).Bold(true)
@@ -335,8 +332,32 @@ func (m Model) spaceRow(i, w int) string {
 	return pad(row, w, base)
 }
 
+// sessionGlyph is a session's state glyph and its colour: its agents' most urgent state, still
+// and grey while its host is lost.
+func (m Model) sessionGlyph(s agent.Space) (string, lipgloss.Color) {
+	t := m.theme
+	switch v := m.remotes[s.Host]; {
+	case s.AgentCount == 0:
+		return "○", t.Comment
+	case s.Host != "" && !v.lostAt.IsZero():
+		return t.Glyph(s.Rollup, 0), t.Comment
+	}
+	return t.Glyph(s.Rollup, m.frame), t.StateColor(s.Rollup)
+}
+
+// agentGlyph is an agent's state glyph and its colour; a stale one stands still and grey.
+func (m Model) agentGlyph(a agent.Agent) (string, lipgloss.Color) {
+	if a.Stale {
+		return m.theme.Glyph(a.State, 0), m.theme.Comment
+	}
+	return m.theme.Glyph(a.State, m.frame), m.theme.StateColor(a.State)
+}
+
 func (m Model) agentRight(a agent.Agent) (string, lipgloss.Color) {
 	t := m.theme
+	if a.Stale { // the glyph still says what it did when its host was lost
+		return "stale", t.Comment
+	}
 	now := time.Now()
 	switch a.State {
 	case agent.Working:
@@ -412,13 +433,17 @@ func (m Model) agentRow(i, w, per int) []string {
 		gap = 0
 	}
 	nameStyle := base.Foreground(t.FG)
+	if a.Stale {
+		nameStyle = base.Foreground(t.Comment)
+	}
 	if focused { // the agent you are on
 		nameStyle = nameStyle.Bold(true)
 	}
 	if sel && m.focused {
 		nameStyle = nameStyle.Foreground(t.Pink).Bold(true)
 	}
-	row := lead + base.Foreground(t.StateColor(a.State)).Render(t.Glyph(a.State, m.frame)) + base.Render(" ") +
+	glyph, gcol := m.agentGlyph(a)
+	row := lead + base.Foreground(gcol).Render(glyph) + base.Render(" ") +
 		nameStyle.Render(label) + base.Render(strings.Repeat(" ", gap))
 	if right != "" {
 		row += base.Render(" ") + base.Foreground(rcol).Render(right)
@@ -618,14 +643,18 @@ func (m Model) viewRail() string {
 		if a.Unseen > 0 {
 			mark = base.Foreground(t.Orange).Render("•")
 		}
+		glyph, gcol := m.agentGlyph(a)
+		if a.Stale {
+			mark = base.Foreground(t.Comment).Render("?")
+		}
 		// like herdr's collapsed rail: cursor (or ▶ on the agent you are on), the agent index in
 		// its state colour, the status glyph
 		lead := marker(sel, base) // the rail shows its cursor whenever a row is selected
 		if cur && !sel {
 			lead = base.Foreground(t.Purple).Bold(true).Render("▶")
 		}
-		col := base.Foreground(t.StateColor(a.State)).Bold(sel)
-		lines = append(lines, pad(lead+col.Render(fmt.Sprintf("%2d ", i+1))+col.Render(t.Glyph(a.State, m.frame))+mark, w, base))
+		col := base.Foreground(gcol).Bold(sel)
+		lines = append(lines, pad(lead+col.Render(fmt.Sprintf("%2d ", i+1))+col.Render(glyph)+mark, w, base))
 	}
 	for len(lines) < m.height {
 		lines = append(lines, strings.Repeat(" ", w))

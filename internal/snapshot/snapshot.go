@@ -37,6 +37,7 @@ type Agent struct {
 	Unseen      int         `json:"unseen"`
 	StateSince  time.Time   `json:"state_since"`
 	HasHooks    bool        `json:"has_hooks"`
+	Stale       bool        `json:"stale,omitempty"` // as last seen: its host is not connected right now
 }
 
 type Session struct {
@@ -108,7 +109,7 @@ func FromMerge(s merge.Snapshot) Snapshot {
 	for _, a := range s.Agents {
 		out.Agents = append(out.Agents, Agent{PaneID: a.PaneID, Host: a.Host, SessionID: a.SessionID, SessionName: a.SessionName,
 			WindowID: a.WindowID, Name: a.Name, Kind: a.Kind, State: a.State, Reason: a.Reason, Form: a.Form, Tool: a.CurrentTool,
-			Detail: a.ToolDetail, Unseen: a.Unseen, StateSince: a.StateSince, HasHooks: a.HasHooks})
+			Detail: a.ToolDetail, Unseen: a.Unseen, StateSince: a.StateSince, HasHooks: a.HasHooks, Stale: a.Stale})
 	}
 	for _, sp := range s.Spaces {
 		out.Sessions = append(out.Sessions, Session{ID: sp.SessionID, Host: sp.Host, Name: sp.SessionName, Rollup: sp.Rollup, Agents: sp.AgentCount})

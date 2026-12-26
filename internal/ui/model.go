@@ -429,7 +429,7 @@ func batch(cmds ...tea.Cmd) tea.Cmd {
 
 func (m Model) anyWorking() bool {
 	for _, a := range m.snap.Agents {
-		if a.State == agent.Working {
+		if a.State == agent.Working && !a.Stale { // a lost host's rows stand still
 			return true
 		}
 	}
@@ -469,6 +469,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.linkWarnDue() { // the relay has been out of reach for a while: the footer says so now
 			m.refederate()
 			m.publish()
+		}
+		if m.expireLost() {
+			m.refederate()
+			m.publish()
+			m.clamp()
 		}
 		// the request mailbox is read here too: the store watcher delivers a request at once,
 		// this is the fallback for an event it lost, so a `flok next` costs a poll at worst

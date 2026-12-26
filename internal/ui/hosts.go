@@ -41,9 +41,13 @@ type hostView struct {
 	detail  string
 	retryAt time.Time
 	hello   *proto.Hello
-	snap    merge.Snapshot // its last merged view while connected
+	snap    merge.Snapshot // its last merged view
 	hasSnap bool
-	gen     uint64 // generation of the connection the view came from (remote.Msg.Gen)
+	// lostAt is when the connection that sent snap went away; zero while snap is current. A
+	// lost host keeps its view for lostKeep, marked stale: the agents most likely still run.
+	// Wall-clock time: a laptop's sleep counts.
+	lostAt time.Time
+	gen    uint64 // generation of the connection the view came from (remote.Msg.Gen)
 	// notesHolder is the flok that imports this host's session reports when it is not this
 	// one (the host refused our claim); "" otherwise
 	notesHolder string
@@ -72,6 +76,57 @@ type (
 )
 
 const panelHosts = 2
+
+// lostKeep is how long the agents of a host that went away stay listed.
+const lostKeep = 10 * time.Minute
+
+// keepsView says whether a host's agents stay listed (stale) in a connection state: while it is
+// out of reach, being dialled or served elsewhere. No tmux server means no agents, and a host
+// that has to be set right first shows only that.
+func keepsView(st remote.State) bool {
+	switch st {
+	case remote.Unreachable, remote.Connecting, remote.Busy:
+		return true
+	}
+	return false
+}
+
+// current reports a view that is what the host shows now, not what it showed before it was lost.
+func (v hostView) current() bool { return v.hasSnap && v.lostAt.IsZero() }
+
+// up reports a connection that takes commands (Stale: quiet for a moment, not gone).
+func (v hostView) up() bool { return v.state == remote.Connected || v.state == remote.Stale }
+
+// notConnected is why nothing can be asked of a host now, "" when something can: its rows may
+// still be listed from before the connection was lost.
+func (m Model) notConnected(host string) string {
+	if v, ok := m.remotes[host]; host == "" || (ok && v.up()) {
+		return ""
+	}
+	return host + " is not connected"
+}
+
+// expireLost drops the views of hosts that have been away for lostKeep and reports whether one
+// went.
+func (m *Model) expireLost() bool {
+	gone := false
+	for name, v := range m.remotes {
+		if v.hasSnap && !v.lostAt.IsZero() && time.Now().Round(0).Sub(v.lostAt) >= lostKeep {
+			v.snap, v.hasSnap, v.lostAt = merge.Snapshot{}, false, time.Time{}
+			m.remotes[name], gone = v, true
+		}
+	}
+	return gone
+}
+
+// markStale is a lost host's last view with every agent marked (a copy).
+func markStale(s merge.Snapshot) merge.Snapshot {
+	s.Agents = append([]agent.Agent(nil), s.Agents...)
+	for i := range s.Agents {
+		s.Agents[i].Stale = true
+	}
+	return s
+}
 
 func (m Model) multiHost() bool { return len(m.hostList) > 0 }
 
@@ -250,7 +305,11 @@ func (m *Model) refederate() {
 	for _, h := range m.hostList {
 		if v, ok := m.remotes[h.Name]; ok && v.hasSnap {
 			m.tieNames(h.Name, v.snap.Server)
-			remotes = append(remotes, merge.HostSnapshot{Host: h.Name, Snap: v.snap})
+			snap := v.snap
+			if !v.lostAt.IsZero() {
+				snap = markStale(snap)
+			}
+			remotes = append(remotes, merge.HostSnapshot{Host: h.Name, Snap: snap})
 		}
 	}
 	m.fed = merge.Federate(m.local, remotes, m.front)
@@ -312,6 +371,13 @@ func (m *Model) refederate() {
 // screen for the phone, or a connection state (a host that just connected gets the phone's
 // subscriptions again).
 func (m *Model) onRemote(msg remote.Msg) tea.Cmd {
+	known := false
+	for _, h := range m.hostList {
+		known = known || (h.Name == msg.Host && h.Enabled)
+	}
+	if !known { // removed or disabled meanwhile: a late message must not bring its view back
+		return nil
+	}
 	v := m.remotes[msg.Host]
 	if msg.Gen < v.gen { // a replaced connection's last words
 		return nil
@@ -359,7 +425,7 @@ func (m *Model) onRemote(msg remote.Msg) tea.Cmd {
 		m.runKeyCommand(msg.Request)
 	}
 	if msg.Snap != nil {
-		v.snap, v.hasSnap, changed = msg.Snap.ToMerge(), true, true
+		v.snap, v.hasSnap, v.lostAt, changed = msg.Snap.ToMerge(), true, time.Time{}, true
 	}
 	if msg.Event == nil && msg.Snap == nil && msg.Request == "" { // a state transition
 		changed = v.state != msg.State || v.detail != msg.Detail
@@ -367,8 +433,12 @@ func (m *Model) onRemote(msg remote.Msg) tea.Cmd {
 		if msg.Hello != nil {
 			v.hello = msg.Hello
 		}
-		if msg.State != remote.Connected && msg.State != remote.Stale { // its agents leave with it
-			v.snap, v.hasSnap = merge.Snapshot{}, false
+		switch {
+		case v.up(): // a lost view stays marked until the new connection sends its own
+		case !keepsView(msg.State):
+			v.snap, v.hasSnap, v.lostAt = merge.Snapshot{}, false, time.Time{}
+		case v.hasSnap && v.lostAt.IsZero():
+			v.lostAt = time.Now().Round(0)
 		}
 	}
 	m.remotes[msg.Host] = v
@@ -581,14 +651,10 @@ func (m Model) recoverCmd(local string) tea.Cmd {
 // switch-client over ssh (plain), after bringing that host's work pane to the front when
 // another one is there. The pane is marked seen on its host.
 func (m Model) gotoCmd(host, sess, win, pane string, keepFocus bool) tea.Cmd {
-	inner, tty, outer, onSwitch, rem := m.d.Inner, m.local.Focus.ClientTTY, m.d.Outer, m.d.OnSwitch, m.remote
-	if pane != "" {
-		if host == "" {
-			m.p.MarkSeen(pane)
-		} else if rem != nil {
-			rem.MarkSeen(host, pane)
-		}
+	if why := m.notConnected(host); why != "" { // a lost host's rows are still listed; its parked pane is no place to go
+		return func() tea.Msg { return switchedMsg{errors.New(why)} }
 	}
+	inner, tty, outer, onSwitch, rem, p := m.d.Inner, m.local.Focus.ClientTTY, m.d.Outer, m.d.OnSwitch, m.remote, m.p
 	remoteTTY, mode := "", hosts.ModeFull
 	if v, ok := m.remotes[host]; ok {
 		remoteTTY = v.snap.Focus.ClientTTY
@@ -610,7 +676,15 @@ func (m Model) gotoCmd(host, sess, win, pane string, keepFocus bool) tea.Cmd {
 				err = nav.Go(c, remoteTTY, sess, win, pane)
 			}
 		default:
-			err = rem.Goto(host, sess, win, pane)
+			err = rem.Goto(host, sess, win, pane) // a refusal there comes back as remote.Msg.Err
+		}
+		if err == nil && pane != "" { // seen once it is on screen; a serve marks it itself when its jump worked
+			switch {
+			case host == "":
+				p.MarkSeen(pane)
+			case mode == hosts.ModePlain:
+				rem.MarkSeen(host, pane)
+			}
 		}
 		if err == nil && !keepFocus && outer != nil && front != "" {
 			_, _ = outer.Run("select-pane", "-t", front)
@@ -788,6 +862,9 @@ func (m Model) hostInfoSection(host string) keys.Section {
 			rows = append(rows, row("hostname", v.hello.Hostname))
 		}
 	}
+	if !v.lostAt.IsZero() {
+		rows = append(rows, row("last seen", v.lostAt.Local().Format("15:04:05")+", its agents are listed as they were then"))
+	}
 	if v.hasSnap {
 		rows = append(rows, row("sessions", strconv.Itoa(len(v.snap.Spaces))),
 			row("agents", fmt.Sprintf("%d · %d waiting", len(v.snap.Agents), v.snap.Unseen)))
@@ -899,6 +976,9 @@ func (m Model) hostRowParts(i int) (name, glyph string, col lipgloss.Color, deta
 	switch st {
 	case remote.Connected:
 		counts(v.snap)
+		if !v.lostAt.IsZero() { // just back: the numbers are from before
+			glyph, col, dcol = "◌", t.Comment, t.Comment
+		}
 	case remote.Stale:
 		counts(v.snap)
 		detail, dcol = "stale", t.Orange

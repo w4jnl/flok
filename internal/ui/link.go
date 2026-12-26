@@ -334,6 +334,11 @@ func (m Model) setCapture(ref string, on bool) {
 			return
 		}
 		if on && m.linker != nil {
+			if why := m.notConnected(h.Name); why != "" { // resubscribeHost asks again once it is back
+				m.linker.Screen(ref, why+", its agents are shown as they were last seen\n")
+				m.linker.Feed(ref, feed.Feed{Reset: true, Note: why + "; the screen follows when it is back"})
+				return
+			}
 			if v, ok := m.remotes[h.Name]; ok && v.hello != nil && !v.hello.Has(proto.FeatureFeed) {
 				m.linker.Feed(ref, feed.Feed{Reset: true, Note: "flok" + versionWord(v.hello.Version) + " on " + h.Name + " predates the feed: it needs an upgrade (flok host install " + h.Name + "); the screen is shown instead"})
 			}

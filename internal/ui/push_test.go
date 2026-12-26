@@ -9,6 +9,7 @@ import (
 	"github.com/w4jnl/flok/internal/merge"
 	"github.com/w4jnl/flok/internal/push"
 	"github.com/w4jnl/flok/internal/remote"
+	"github.com/w4jnl/flok/internal/remote/proto"
 )
 
 type recorder struct{ got []push.Event }
@@ -55,5 +56,46 @@ func TestNotifyTransitions(t *testing.T) {
 	agents(agent.Working, agent.Done) // done is not wanted now
 	if len(rec.got) != 2 {
 		t.Fatalf("unwanted kind: %+v", rec.got)
+	}
+}
+
+// A host that is lost and comes back announces nothing twice; what finished meanwhile is
+// announced once. A host whose tmux server is gone starts over.
+func TestReconnectAnnouncesOnlyNews(t *testing.T) {
+	m := multiHostModel(t)
+	rec := &recorder{}
+	m.pusher = rec
+	view := func(blocked, working agent.State) {
+		m.onRemote(remote.Msg{Host: "beta", State: remote.Connected, Snap: &proto.Snapshot{Agents: []agent.Agent{
+			{PaneID: "%1", Name: "api", State: blocked}, {PaneID: "%2", Name: "docs", State: working}}}})
+	}
+	view(agent.Blocked, agent.Working) // primes
+	lose := func() {
+		m.pushLast = map[string]time.Time{}
+		m.onRemote(remote.Msg{Host: "beta", State: remote.Unreachable})
+		m.onRemote(remote.Msg{Host: "beta", State: remote.Connecting})
+		m.onRemote(remote.Msg{Host: "beta", State: remote.Connected, Hello: &proto.Hello{Proto: 1}})
+	}
+	lose()
+	view(agent.Blocked, agent.Working)
+	if len(rec.got) != 0 {
+		t.Fatalf("a reconnect repeats: %+v", rec.got)
+	}
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Unreachable})
+	v := m.remotes["beta"]
+	v.lostAt = v.lostAt.Add(-lostKeep)
+	m.remotes["beta"] = v
+	m.expireLost()
+	m.refederate() // the rows are gone, what was announced is not
+	lose()
+	view(agent.Blocked, agent.Done)
+	view(agent.Blocked, agent.Done)
+	if len(rec.got) != 1 || rec.got[0].Kind != "done" || rec.got[0].Pane != "beta:%2" {
+		t.Fatalf("finished while away: %+v", rec.got)
+	}
+	m.onRemote(remote.Msg{Host: "beta", State: remote.NoServer})
+	view(agent.Blocked, agent.Working)
+	if len(rec.got) != 2 || rec.got[1].Kind != "blocked" {
+		t.Fatalf("a new server's agents are new: %+v", rec.got)
 	}
 }

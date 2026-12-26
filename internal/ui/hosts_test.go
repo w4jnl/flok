@@ -104,10 +104,10 @@ func TestServersPanelAndFederatedAgents(t *testing.T) {
 	if !strings.HasPrefix(lines[6], "sessions · beta") || !strings.HasPrefix(lines[7], "▶● web") || m.snap.Focus.Host != "beta" || m.snap.Focus.PaneID != "%2" {
 		t.Fatalf("front=beta: %q %q focus=%+v", lines[6], lines[7], m.snap.Focus)
 	}
-	// a lost host takes its agents along and shows why
+	// a lost host keeps its agents, marked stale, and shows why
 	m.onRemote(remote.Msg{Host: "beta", State: remote.Unreachable, Detail: "Connection refused", RetryAt: time.Now().Add(8 * time.Second)})
 	lines = render(m, 28, 40)
-	if len(m.snap.Agents) != 1 || !strings.HasPrefix(lines[3], "▶✗ beta") || !strings.Contains(lines[3], "retry in") || !m.retryCountdown() {
+	if len(m.snap.Agents) != 3 || m.snap.Agents[0].Stale || !m.snap.Agents[1].Stale || m.snap.Unseen != 1 || !strings.HasPrefix(lines[3], "▶✗ beta") || !strings.Contains(lines[3], "retry in") || !m.retryCountdown() {
 		t.Fatalf("unreachable: agents=%d row=%q", len(m.snap.Agents), lines[3])
 	}
 	if !reflect.DeepEqual(m.snap.Warnings, []string{"beta: Connection refused"}) || !strings.HasPrefix(lines[len(lines)-3], "beta: Connection refused") ||
@@ -115,6 +115,9 @@ func TestServersPanelAndFederatedAgents(t *testing.T) {
 		t.Fatalf("the footer names the reason, a blank line, the status line: warnings=%v footer=%q", m.snap.Warnings, lines[len(lines)-3:])
 	}
 	m.onRemote(remote.Msg{Host: "beta", State: remote.NoServer, Detail: "no server running on /tmp/tmux-0/default"})
+	if len(m.snap.Agents) != 1 {
+		t.Fatalf("a host without a tmux server has no agents: %d", len(m.snap.Agents))
+	}
 	if lines = render(m, 28, 40); strings.TrimRight(lines[3], " ") != "▶○ beta full  no tmux server" { // beta is in front
 		t.Fatalf("no server row: %q", lines[3])
 	}
@@ -675,5 +678,76 @@ func TestRenameAgentRow(t *testing.T) {
 		if a.PaneID == "%1" && a.Host == "" && a.Name != "proj" {
 			t.Fatalf("the directory name is back: %+v", a)
 		}
+	}
+}
+
+// A lost host's rows stay for lostKeep: still, grey and marked, on the rail and in snapshot.json
+// too; they start no spinner, nothing can be sent to them, and they are current again only with
+// the new connection's own snapshot.
+func TestLostHostKeepsItsRows(t *testing.T) {
+	m := multiHostModel(t)
+	if !m.anyWorking() {
+		t.Fatal("beta's second agent works")
+	}
+	row := func(w int, name string) string {
+		for _, l := range render(m, w, 40) {
+			if strings.Contains(l, name) {
+				return strings.TrimRight(l, " ")
+			}
+		}
+		return ""
+	}
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Unreachable, Detail: "gone"})
+	lost := m.remotes["beta"].lostAt
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Connecting})
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Busy})
+	if v := m.remotes["beta"]; !v.hasSnap || !v.lostAt.Equal(lost) || lost.IsZero() {
+		t.Fatalf("the first loss counts: %+v", v)
+	}
+	if m.anyWorking() {
+		t.Fatal("a stale working agent starts no animation")
+	}
+	if r := row(28, " api"); !strings.HasPrefix(r, " ● api") || !strings.HasSuffix(r, "stale") {
+		t.Fatalf("row %q", r)
+	}
+	if r := row(6, " 2 ●"); r != "  2 ●?" {
+		t.Fatalf("rail row %q", r)
+	}
+	s := m.publishedSnapshot()
+	if len(s.Agents) != 3 || s.Agents[0].Stale || !s.Agents[1].Stale || s.Hosts[0].Pending != 1 {
+		t.Fatalf("published %+v", s.Agents)
+	}
+	if b, _ := json.Marshal(s.Agents[0]); strings.Contains(string(b), "stale") {
+		t.Fatalf("the field is absent on a current agent: %s", b)
+	}
+	if msg, ok := m.gotoCmd("beta", "$1", "@1", "%1", false)().(switchedMsg); !ok || msg.err == nil || msg.err.Error() != "beta is not connected" {
+		t.Fatalf("goto a stale agent: %+v", msg)
+	}
+	// the hello alone does not make them current, the snapshot does
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Connected, Hello: &proto.Hello{Proto: 1, Features: proto.ServeFeatures}})
+	if !m.snap.Agents[1].Stale {
+		t.Fatal("still the old view")
+	}
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Connected, Snap: &proto.Snapshot{Agents: []agent.Agent{{PaneID: "%1", State: agent.Idle}}}})
+	if len(m.snap.Agents) != 2 || m.snap.Agents[1].Stale {
+		t.Fatalf("the new view: %+v", m.snap.Agents)
+	}
+	// it expires
+	m.onRemote(remote.Msg{Host: "beta", State: remote.Unreachable})
+	if m.expireLost() {
+		t.Fatal("too early")
+	}
+	v := m.remotes["beta"]
+	v.lostAt = v.lostAt.Add(-lostKeep)
+	m.remotes["beta"] = v
+	next, _ := m.Update(tickMsg{})
+	if m = next.(Model); len(m.snap.Agents) != 1 || m.remotes["beta"].hasSnap {
+		t.Fatalf("after %v: %+v", lostKeep, m.snap.Agents)
+	}
+	// a late word of a host that was disabled or removed brings nothing back
+	m.onRemote(remote.Msg{Host: "gamma", State: remote.Connected, Snap: &proto.Snapshot{}})
+	m.onRemote(remote.Msg{Host: "gone", State: remote.Connected})
+	if len(m.remotes) != 1 {
+		t.Fatalf("views %v", m.remotes)
 	}
 }
