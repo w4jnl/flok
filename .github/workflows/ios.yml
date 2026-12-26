@@ -1,0 +1,50 @@
+name: ios
+
+# The iPhone app: built and unit-tested on a simulator, without signing. Only when the app or what
+# it shares with flok changed: the relay's wire frames and the snapshot, which the app's Codable
+# types mirror.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/ios/**'
+      - 'internal/link/wire/**'
+      - 'internal/snapshot/**'
+      - 'Makefile'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'app/ios/**'
+      - 'internal/link/wire/**'
+      - 'internal/snapshot/**'
+      - 'Makefile'
+      - '.github/workflows/ios.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: build and test (simulator)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: xcodegen
+        run: brew install xcodegen
+      - run: xcodebuild -version
+      - name: unit tests on the first iPhone simulator the runner has
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          for runtime, devices in sorted(json.load(sys.stdin)["devices"].items(), reverse=True):
+              for d in devices:
+                  if ".iOS-" in runtime and d["name"].startswith("iPhone"):
+                      print(d["udid"]); sys.exit()
+          sys.exit("no iPhone simulator on this runner")')
+          make ios-test IOS_SIM="platform=iOS Simulator,id=$udid"

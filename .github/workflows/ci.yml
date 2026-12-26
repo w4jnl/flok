@@ -28,8 +28,13 @@ jobs:
         with:
           go-version-file: go.mod
       - name: gofmt
-        run: test -z "$(gofmt -l ./cmd ./internal ./assets)" || { gofmt -l ./cmd ./internal ./assets; exit 1; }
+        run: test -z "$(gofmt -l ./cmd ./internal ./assets ./scripts)" || { gofmt -l ./cmd ./internal ./assets ./scripts; exit 1; }
       - run: go vet ./...
+      - name: staticcheck (on macOS, where it sees flok-bar too)
+        if: runner.os == 'macOS'
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+      - name: no sleep before an expect in the e2e suites
+        run: scripts/e2e/lint.sh
       - run: go test -timeout 120s ./...  # a hung test ends the job in two minutes, not ten
       - run: make build
       - run: ./bin/flok version
