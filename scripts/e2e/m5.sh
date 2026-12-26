@@ -30,9 +30,10 @@ expect "unhide restores the pinned width" '^28$' "$(OUT display -p -t "$SIDEBAR"
 else echo "skip  width pinning checks (resize-window needs tmux 2.9, have $TMUX_VER)"; fi
 OTHER=Alpha; [ "$SESS" = Alpha ] && OTHER=Beta
 
-IN kill-session -t "$SESS"; sleep 1.2
+inner_session() { IN list-clients -F '#{client_session}' 2>/dev/null | head -1; }
+IN kill-session -t "$SESS"
+expect_soon "client re-attached to the remaining session" "^$OTHER\$" inner_session
 if OUT has-session -t flok 2>/dev/null; then ok "outer survives killing the attached session"; else bad "outer died with the session"; fi
-expect "client re-attached to the remaining session" "^$OTHER\$" "$(IN list-clients -F '#{client_session}' | head -1)"
 expect "sidebar still alive" '^sessions' "$(capture)"
 expect "FLOK_OUTER_SOCKET survives the re-attach" "^FLOK_OUTER_SOCKET=$OUTER_SOCK\$" "$(outer_env)"
 
@@ -46,10 +47,11 @@ expect_soon "the sidebar respawned on it" "FLOK_RIGHT_PANE=$RIGHT " OUT display 
 expect_soon "the inner server has its client back" '^1$' sh -c "tmux -L e2e-inner list-clients | wc -l | tr -d ' '"
 expect_soon "the sidebar renders the sessions again" '^sessions' capture
 
-IN detach-client -t "$(IN list-clients -F '#{client_tty}' | head -1)"; sleep 1.2
-if OUT has-session -t flok 2>/dev/null; then bad "outer still running after an explicit detach"; else ok "explicit detach closes the outer"; fi
+IN detach-client -t "$(IN list-clients -F '#{client_tty}' | head -1)"
+expect_soon "explicit detach closes the outer" '^gone$' server_state e2e-outer
 if IN ls >/dev/null 2>&1; then ok "inner server untouched"; else bad "inner server died"; fi
-expect "runtime.json removed" '^0$' "$(ls "$T/state" | grep -cx runtime.json || true)"
+runtime_files() { ls "$T/state" | grep -cx runtime.json || true; }
+expect_soon "runtime.json removed" '^0$' runtime_files
 expect "the detach takes FLOK_OUTER_SOCKET out of the inner server" '^$' "$(outer_env)"
 
 # reattach_on_detach = true: a detach comes straight back
@@ -61,11 +63,12 @@ PY
 IN detach-client -t "$(IN list-clients -F '#{client_tty}' | head -1)"; sleep 1.2
 if OUT has-session -t flok 2>/dev/null; then ok "outer kept with reattach_on_detach=true"; else bad "outer closed despite reattach_on_detach=true"; fi
 expect "client re-attached after detach" '^1$' "$(IN list-clients | wc -l | tr -d ' ')"
-"$BIN" down; sleep 0.5
-expect "flok down takes flok's keys out of the inner server" '^0$' "$(IN list-keys -T prefix | grep -c "$BIN" || true)"
+"$BIN" down
+flok_keys() { IN list-keys -T prefix | grep -c "$BIN" || true; }
+expect_soon "flok down takes flok's keys out of the inner server" '^0$' flok_keys
 expect "flok down takes FLOK_OUTER_SOCKET out as well" '^$' "$(outer_env)"
 expect "tmux's own o is still there" 'prefix +o +select-pane' "$(IN list-keys -T prefix)"
-if OUT has-session -t flok 2>/dev/null; then bad "down left the outer running"; else ok "down closes the outer"; fi
+expect_soon "down closes the outer" '^gone$' server_state e2e-outer
 
 # `flok up` run interactively (in a pane of a third isolated server, which provides the tty)
 # must exit 0 after a deliberate detach and after `flok down`, so launcher fallbacks stay quiet.
@@ -75,14 +78,14 @@ sed -i.bak '/reattach_on_detach = true/d' "$T/config.toml" && rm -f "$T/config.t
 TTY -f /dev/null new-session -d -s t -x 120 -y 40 "env -u TMUX -u TMUX_PANE FLOK_CONFIG=$FLOK_CONFIG FLOK_STATE=$FLOK_STATE $BIN up; echo UP_EXIT=\$?; sleep 20"
 for _ in $(seq 1 30); do OUT has-session -t flok 2>/dev/null && break; sleep 0.2; done
 sleep 0.8
-IN detach-client -t "$(IN list-clients -F '#{client_tty}' | head -1)"; sleep 1.5
-expect "flok up exits 0 after a deliberate detach" 'UP_EXIT=0' "$(TTY capture-pane -p -t t)"
+IN detach-client -t "$(IN list-clients -F '#{client_tty}' | head -1)"
+expect_soon "flok up exits 0 after a deliberate detach" 'UP_EXIT=0' TTY capture-pane -p -t t
 TTY kill-server
 TTY -f /dev/null new-session -d -s t -x 120 -y 40 "env -u TMUX -u TMUX_PANE FLOK_CONFIG=$FLOK_CONFIG FLOK_STATE=$FLOK_STATE $BIN up; echo UP_EXIT=\$?; sleep 20"
 for _ in $(seq 1 30); do OUT has-session -t flok 2>/dev/null && break; sleep 0.2; done
 sleep 0.8
-"$BIN" down; sleep 1.5
-expect "flok up exits 0 after flok down" 'UP_EXIT=0' "$(TTY capture-pane -p -t t)"
+"$BIN" down
+expect_soon "flok up exits 0 after flok down" 'UP_EXIT=0' TTY capture-pane -p -t t
 TTY kill-server 2>/dev/null || true
 
 # A cold start (no inner server) bootstraps the inner with a throwaway session that is renamed
@@ -93,11 +96,12 @@ TTY -f /dev/null new-session -d -s t -x 120 -y 40 "env -u TMUX -u TMUX_PANE FLOK
 for _ in $(seq 1 50); do OUT has-session -t flok 2>/dev/null && break; sleep 0.2; done
 for _ in $(seq 1 60); do IN has-session -t main 2>/dev/null && break; sleep 0.1; done   # the attach loop retires the bootstrap once a resurrect restore had its chance (2 s grace when tmux-continuum is configured)
 expect "cold start leaves one inner session named main" '^main$' "$(IN list-sessions -F '#{session_name}' 2>/dev/null)"
-expect "the inner client is attached to it" '^main$' "$(IN list-clients -F '#{client_session}' | head -1)"
+expect_soon "the inner client is attached to it" '^main$' inner_session
 # retiring the bootstrap must not look like a destroyed session: a deliberate detach still closes the outer
-IN detach-client -t "$(IN list-clients -F '#{client_tty}' | head -1)"; sleep 1.5
-if OUT has-session -t flok 2>/dev/null; then bad "outer still running after a detach following a cold start"; "$BIN" down; else ok "detach after a cold start closes the outer"; fi
-expect "flok up exits 0 after that detach" 'UP_EXIT=0' "$(TTY capture-pane -p -t t)"
+IN detach-client -t "$(IN list-clients -F '#{client_tty}' | head -1)"
+expect_soon "detach after a cold start closes the outer" '^gone$' server_state e2e-outer
+[ "$(server_state e2e-outer)" = gone ] || "$BIN" down
+expect_soon "flok up exits 0 after that detach" 'UP_EXIT=0' TTY capture-pane -p -t t
 TTY kill-server 2>/dev/null || true
 
 # A restore that runs in the background while the inner server starts (tmux-continuum) must
@@ -124,7 +128,7 @@ EOF
   for _ in $(seq 1 80); do [ "$(IN list-sessions -F '#{session_name}' 2>/dev/null)" = flok ] && break; sleep 0.1; done
   expect "background restore: the saved session is the only one left" '^flok$' "$(IN list-sessions -F '#{session_name}' 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
   expect "background restore: its panes were not lost with the bootstrap" '^2$' "$(IN list-panes -t flok 2>/dev/null | wc -l | tr -d ' ')"
-  expect "background restore: the client moved to it" '^flok$' "$(IN list-clients -F '#{client_session}' | head -1)"
+  expect_soon "background restore: the client moved to it" '^flok$' inner_session
   "$BIN" down; sleep 1
   TTY kill-server 2>/dev/null || true
 else echo "skip  background-restore check (XDG tmux.conf needs tmux 3.1, have $TMUX_VER)"; fi

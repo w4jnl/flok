@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -87,6 +88,7 @@ type Model struct {
 	confirmRemove string              // host `x` asked to remove; the next key answers (y removes)
 	notesFailed   map[string]bool     // host/session whose import into nt failed and was logged
 	names         map[string]string   // row names chosen with n, by pane ref (state.NamesFile)
+	nameServers   map[string]string   // per host ("" = local) the tmux server the names were last tied to
 	renaming      bool                // the "name:" prompt is open for renameKey
 	renameKey     string
 	renameText    string
@@ -98,7 +100,9 @@ type Model struct {
 	offset        [3]int
 	frame         int
 	animating     bool
-	errText       string
+	errText       string // the local poll's error, until a poll works
+	actionErr     string // why the last action did nothing, until the next key or actionErrFor passed (fail)
+	actionErrAt   time.Time
 	help          *HelpModel
 	publisher     *snapshot.Publisher
 	vc            *viewCache // rendered frame, reused while nothing changed
@@ -153,7 +157,7 @@ func New(d Deps) Model {
 	}
 	dark := d.Cfg.Theme.IsDark(themeRec)
 	m := Model{d: d, dark: dark, themeRec: themeRec, theme: NewTheme(d.Cfg.Theme.Resolve(dark)), clientTTY: d.ClientTTY, vc: &viewCache{},
-		remotes: map[string]hostView{}, names: map[string]string{}}
+		remotes: map[string]hostView{}, names: map[string]string{}, nameServers: map[string]string{}}
 	if d.Store != nil {
 		m.names = d.Store.LoadNames()
 	}
@@ -428,11 +432,30 @@ func batch(cmds ...tea.Cmd) tea.Cmd {
 
 func (m Model) anyWorking() bool {
 	for _, a := range m.snap.Agents {
-		if a.State == agent.Working {
+		if a.State == agent.Working && !a.Stale { // a lost host's rows stand still
 			return true
 		}
 	}
 	return false
+}
+
+// actionErrFor is how long the footer shows why an action failed.
+const actionErrFor = 6 * time.Second
+
+// fail puts the reason an action did nothing into the footer. It is not tied to the polls,
+// which would clear it within a second.
+func (m *Model) fail(why string) {
+	m.actionErr, m.actionErrAt = why, time.Now()
+	m.vc.valid = false
+	m.clamp() // the footer grew
+}
+
+func (m *Model) clearFail() {
+	if m.actionErr != "" {
+		m.actionErr = ""
+		m.vc.valid = false
+		m.clamp()
+	}
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -468,6 +491,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.linkWarnDue() { // the relay has been out of reach for a while: the footer says so now
 			m.refederate()
 			m.publish()
+		}
+		if time.Since(m.actionErrAt) >= actionErrFor {
+			m.clearFail()
+		}
+		if m.expireLost() {
+			m.refederate()
+			m.publish()
+			m.clamp()
 		}
 		// the request mailbox is read here too: the store watcher delivers a request at once,
 		// this is the fallback for an event it lost, so a `flok next` costs a poll at worst
@@ -581,14 +612,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.publish() // for flok-bar and other out-of-process readers
 		m.clamp()
 		return m, batch(append(cmds, m.animCmd())...)
+	case seenMsg:
+		m.p.MarkSeen(msg.pane)
+		return m.Update(msg.next)
 	case switchedMsg:
 		if msg.err != nil {
-			m.errText = msg.err.Error()
+			m.fail(msg.err.Error())
 		}
 		return m, m.poll()
 	case frontMsg: // a host's work pane came to the front
 		if msg.err != nil {
-			m.errText = msg.err.Error()
+			m.fail(msg.err.Error())
 		}
 		var flash tea.Cmd
 		if msg.pane != "" {
@@ -605,7 +639,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, batch(m.hostPanesCmd(), m.poll(), flash) // a host that left while in front loses its pane now
 	case hostsMsg: // hosts.json (re)read
 		if msg.err != nil {
-			m.errText = msg.err.Error()
+			m.fail(msg.err.Error())
 			return m, nil
 		}
 		return m, m.applyHosts(msg.set)
@@ -650,7 +684,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			err = v.err
 		}
 		if err != nil {
-			m.errText = err.Error()
+			m.fail(err.Error())
 		}
 		return m, nil
 	case stateChangedMsg: // hook record, seen mark, hosts.json, a request or a marker changed on disk
@@ -661,15 +695,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.runRequest(r))
 		}
 		return m, batch(cmds...)
-	case registryTickMsg:
-		return m, tea.Batch(m.pollRegistryIfDue(), m.registryTick())
 	case registryMsg:
 		if m.p.ApplyRegistry(msg) {
 			return m, m.rebuild(false)
 		}
 		return m, nil
-	case screenTickMsg:
-		return m, tea.Batch(m.pollScreen(), m.screenTick())
 	case screenMsg:
 		if !m.p.ApplyScreen(msg) { // nothing was evaluated: not a sample
 			return m, nil
@@ -705,6 +735,7 @@ func (m Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	k := msg.String()
 	m.debugf("key %q focused=%v panel=%d cursor=%v rail=%v", k, m.focused, m.panel, m.cursor, m.isRail())
+	m.clearFail()
 	if m.prefixPending {
 		m.prefixPending = false
 		if k == "esc" {
@@ -735,7 +766,7 @@ func (m Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.renameText = ""
 		default:
 			if len(msg.Runes) > 0 && !strings.HasPrefix(k, "ctrl+") && !strings.HasPrefix(k, "alt+") {
-				m.renameText += string(msg.Runes)
+				m.renameText += oneLine(msg.Runes)
 			}
 		}
 		m.vc.valid = false
@@ -781,9 +812,15 @@ func (m Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "n": // name the agent row under the cursor (an empty name restores its directory)
 		if m.panel == panelAgents {
 			if i := m.cursor[panelAgents]; i < len(m.snap.Agents) {
+				widen, ok := m.widen()
+				if !ok {
+					m.fail("n: the rail has no room for the name, widen the sidebar first")
+					return m, nil
+				}
 				m.renaming, m.renameKey = true, nameKey(m.snap.Agents[i])
 				m.renameText = m.names[m.renameKey]
 				m.vc.valid = false
+				return m, widen
 			}
 		}
 		return m, nil
@@ -848,13 +885,7 @@ func (m Model) activate(panel, idx int, keepFocus bool) tea.Cmd {
 		if !ok {
 			return nil
 		}
-		outer := m.d.Outer
-		return m.swapCmd(host, func(pane string) error {
-			if !keepFocus && outer != nil && pane != "" {
-				_, _ = outer.Run("select-pane", "-t", pane)
-			}
-			return nil
-		})
+		return m.frontCmd(host, keepFocus)
 	case panelSpaces:
 		if idx < 0 || idx >= len(m.snap.Spaces) {
 			return nil
@@ -868,6 +899,30 @@ func (m Model) activate(panel, idx int, keepFocus bool) tea.Cmd {
 		a := m.snap.Agents[idx]
 		return m.gotoCmd(a.Host, a.SessionID, a.WindowID, a.PaneID, keepFocus)
 	}
+}
+
+// widen turns the rail into the full sidebar for a prompt that has no room there: nil when it
+// is wide already, false when it cannot (no flok to run).
+func (m Model) widen() (tea.Cmd, bool) {
+	if !m.isRail() {
+		return nil, true
+	}
+	cmd := m.runFlok("toggle")
+	return cmd, cmd != nil
+}
+
+// oneLine is typed or pasted text as a name can hold it: line breaks and tabs become spaces,
+// other control characters go.
+func oneLine(rs []rune) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, string(rs))
 }
 
 type helpPopupFailedMsg struct{ err error }
@@ -895,11 +950,11 @@ func (m *Model) openHelp() tea.Cmd {
 func (m *Model) openHelpInline() {
 	bindings, prefix, err := keys.Collect(m.d.Inner, m.d.Cfg.Keys.Tables)
 	if err != nil {
-		m.errText = err.Error()
+		m.fail(err.Error())
 		return
 	}
 	secs := WithSidebarSections(keys.Organize(bindings, prefix, "", m.d.Cfg.Keys.Labels, m.d.Cfg.Keys.ShowMouse), m.multiHost())
-	h := NewHelp(m.theme, secs, false)
+	h := NewHelp(m.theme, withMessages(secs, m.snap.Warnings), false)
 	h.width, h.height = m.width, m.height
 	m.help = &h
 }
@@ -973,12 +1028,27 @@ func (m *Model) setName(key, name string) tea.Cmd {
 	if store == nil {
 		return nil
 	}
+	server := ""
+	if pr, err := agent.ParsePaneRef(key); err == nil {
+		server = m.nameServers[pr.Host]
+	}
 	return func() tea.Msg {
-		if err := store.SetName(key, name); err != nil {
+		if err := store.SetName(key, name, server); err != nil {
 			return hostToggleMsg{err}
 		}
 		return nil
 	}
+}
+
+// tieNames drops a server's chosen names when it is another tmux server than the one they were
+// given on: its pane ids started over, so a name would land on a stranger. The file is read
+// only when the server changed.
+func (m *Model) tieNames(host, server string) {
+	if server == "" || m.nameServers[host] == server || m.d.Store == nil {
+		return
+	}
+	m.nameServers[host] = server
+	m.names = m.d.Store.TieNames(host, server)
 }
 
 // applyNames puts the chosen names on the federated agents (a copy: the slices may be the

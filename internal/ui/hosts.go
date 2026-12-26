@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -26,7 +25,6 @@ import (
 	"github.com/w4jnl/flok/internal/remote"
 	"github.com/w4jnl/flok/internal/remote/proto"
 	"github.com/w4jnl/flok/internal/snapshot"
-	"github.com/w4jnl/flok/internal/tmux"
 )
 
 // Remote hosts in the sidebar. The local poller stays the authority for the local server; every
@@ -41,9 +39,13 @@ type hostView struct {
 	detail  string
 	retryAt time.Time
 	hello   *proto.Hello
-	snap    merge.Snapshot // its last merged view while connected
+	snap    merge.Snapshot // its last merged view
 	hasSnap bool
-	gen     uint64 // generation of the connection the view came from (remote.Msg.Gen)
+	// lostAt is when the connection that sent snap went away; zero while snap is current. A
+	// lost host keeps its view for lostKeep, marked stale: the agents most likely still run.
+	// Wall-clock time: a laptop's sleep counts.
+	lostAt time.Time
+	gen    uint64 // generation of the connection the view came from (remote.Msg.Gen)
 	// notesHolder is the flok that imports this host's session reports when it is not this
 	// one (the host refused our claim); "" otherwise
 	notesHolder string
@@ -72,6 +74,57 @@ type (
 )
 
 const panelHosts = 2
+
+// lostKeep is how long the agents of a host that went away stay listed.
+const lostKeep = 10 * time.Minute
+
+// keepsView says whether a host's agents stay listed (stale) in a connection state: while it is
+// out of reach, being dialled or served elsewhere. No tmux server means no agents, and a host
+// that has to be set right first shows only that.
+func keepsView(st remote.State) bool {
+	switch st {
+	case remote.Unreachable, remote.Connecting, remote.Busy:
+		return true
+	}
+	return false
+}
+
+// current reports a view that is what the host shows now, not what it showed before it was lost.
+func (v hostView) current() bool { return v.hasSnap && v.lostAt.IsZero() }
+
+// up reports a connection that takes commands (Stale: quiet for a moment, not gone).
+func (v hostView) up() bool { return v.state == remote.Connected || v.state == remote.Stale }
+
+// notConnected is why nothing can be asked of a host now, "" when something can: its rows may
+// still be listed from before the connection was lost.
+func (m Model) notConnected(host string) string {
+	if v, ok := m.remotes[host]; host == "" || (ok && v.up()) {
+		return ""
+	}
+	return host + " is not connected"
+}
+
+// expireLost drops the views of hosts that have been away for lostKeep and reports whether one
+// went.
+func (m *Model) expireLost() bool {
+	gone := false
+	for name, v := range m.remotes {
+		if v.hasSnap && !v.lostAt.IsZero() && time.Now().Round(0).Sub(v.lostAt) >= lostKeep {
+			v.snap, v.hasSnap, v.lostAt = merge.Snapshot{}, false, time.Time{}
+			m.remotes[name], gone = v, true
+		}
+	}
+	return gone
+}
+
+// markStale is a lost host's last view with every agent marked (a copy).
+func markStale(s merge.Snapshot) merge.Snapshot {
+	s.Agents = append([]agent.Agent(nil), s.Agents...)
+	for i := range s.Agents {
+		s.Agents[i].Stale = true
+	}
+	return s
+}
 
 func (m Model) multiHost() bool { return len(m.hostList) > 0 }
 
@@ -145,8 +198,9 @@ func (m *Model) applyHosts(set hosts.Set) tea.Cmd {
 		return nil
 	}
 	m.hostsApplied = true
-	prev := m.hostSet
+	prev, at := m.hostSet, m.cursorRows()
 	m.hostSet, m.hostList = set, set.Hosts
+	m.restoreCursor(at)
 	for _, h := range set.Hosts { // a host that reconnects reads connecting until the new connection speaks
 		if old, ok := prev.Get(h.Name); ok && h.Enabled && hosts.ConnChanged(old, h) {
 			m.remotes[h.Name] = hostView{state: remote.Connecting, gen: m.remotes[h.Name].gen}
@@ -231,6 +285,54 @@ func (m *Model) hostPanesCmd() tea.Cmd {
 	}
 }
 
+// rowKeys names the rows of a panel by what they are: an agent's pane, a session, a host.
+func (m Model) rowKeys(panel int) []string {
+	var out []string
+	switch panel {
+	case panelHosts:
+		for i := 0; i < m.hostRowCount(); i++ {
+			host, _ := m.hostAt(i)
+			out = append(out, "host "+host)
+		}
+	case panelSpaces:
+		for _, s := range m.snap.Spaces {
+			out = append(out, s.Host+":"+s.SessionID)
+		}
+	default:
+		for _, a := range m.snap.Agents {
+			out = append(out, nameKey(a))
+		}
+	}
+	return out
+}
+
+// cursorRows is what each panel's cursor is on; restoreCursor puts the cursors back on those
+// rows after the lists changed under them (a row that is gone leaves its cursor in place).
+func (m Model) cursorRows() [3]string {
+	var at [3]string
+	for p := range at {
+		if ks := m.rowKeys(p); m.cursor[p] >= 0 && m.cursor[p] < len(ks) {
+			at[p] = ks[m.cursor[p]]
+		}
+	}
+	return at
+}
+
+func (m *Model) restoreCursor(at [3]string) {
+	for p, key := range at {
+		if key == "" {
+			continue
+		}
+		for i, k := range m.rowKeys(p) {
+			if k == key {
+				m.cursor[p] = i
+				break
+			}
+		}
+	}
+	m.clamp()
+}
+
 // syncVisible tells every host whether the user can see its work pane: it is in front and the
 // terminal window is focused. Hosts use it for done/idle and sound suppression.
 func (m Model) syncVisible() {
@@ -246,9 +348,16 @@ func (m Model) syncVisible() {
 // (published), m.snap what the panels render, with the sessions of the front host only.
 func (m *Model) refederate() {
 	var remotes []merge.HostSnapshot
+	at := m.cursorRows()
+	m.tieNames("", m.local.Server)
 	for _, h := range m.hostList {
 		if v, ok := m.remotes[h.Name]; ok && v.hasSnap {
-			remotes = append(remotes, merge.HostSnapshot{Host: h.Name, Snap: v.snap})
+			m.tieNames(h.Name, v.snap.Server)
+			snap := v.snap
+			if !v.lostAt.IsZero() {
+				snap = markStale(snap)
+			}
+			remotes = append(remotes, merge.HostSnapshot{Host: h.Name, Snap: snap})
 		}
 	}
 	m.fed = merge.Federate(m.local, remotes, m.front)
@@ -262,45 +371,9 @@ func (m *Model) refederate() {
 			}
 		}
 		m.snap.Spaces = sp
-		// a host that cannot deliver says why in the footer (the row only has room for the
-		// state); one without flok, or with one too old, says how to fix that from here
-		for _, h := range m.hostList {
-			v, ok := m.remotes[h.Name]
-			if !ok || !h.Enabled {
-				continue
-			}
-			switch v.state {
-			case remote.Connected, remote.Stale, remote.Connecting, remote.Disabled, "":
-			case remote.NoFlok:
-				m.snap.Warnings = append(m.snap.Warnings, h.Name+": no flok there · I installs it (flok host install "+h.Name+")")
-			case remote.OldFlok, remote.Incompatible:
-				d := v.detail
-				if d == "" {
-					d = v.state.Label()
-				}
-				m.snap.Warnings = append(m.snap.Warnings, h.Name+": "+d+" · I installs this flok")
-			default:
-				if v.detail != "" {
-					m.snap.Warnings = append(m.snap.Warnings, h.Name+": "+v.detail)
-				}
-			}
-			if v.notesHolder != "" { // another machine imports its session reports
-				m.snap.Warnings = append(m.snap.Warnings, h.Name+": session reports go through "+v.notesHolder+" (flok host notes "+h.Name+" on --take)")
-			}
-			// a host whose flok cannot relay keys says so too: nothing else would
-			if m.d.Cfg.Hosts.Keys && v.state == remote.Connected && v.hello != nil && !v.hello.Has(proto.FeatureKeys) {
-				m.snap.Warnings = append(m.snap.Warnings, h.Name+": upgrade flok there, no key relay ("+strings.TrimSpace(versionWord(v.hello.Version))+") · I")
-			} else if m.d.Cfg.Hosts.Keys && len(m.d.Cfg.Keys.Map) > 0 && v.state == remote.Connected && v.hello != nil && !v.hello.Has(proto.FeatureKeyMap) {
-				m.snap.Warnings = append(m.snap.Warnings, h.Name+": upgrade flok there for [keys] map ("+strings.TrimSpace(versionWord(v.hello.Version))+") · I")
-			}
-		}
 	}
-	if w := m.linkWarning(); w != "" { // the relay link is down: say so, after the hosts
-		m.snap.Warnings = append(append([]string(nil), m.snap.Warnings...), w)
-	}
-	if len(m.d.Notices) > 0 { // after the hosts' warnings; a fresh slice, m.fed is what gets published
-		m.snap.Warnings = append(append([]string(nil), m.snap.Warnings...), m.d.Notices...)
-	}
+	m.snap.Warnings = m.warnings()
+	m.restoreCursor(at)
 	m.noteFocus()
 	m.notePush()
 	m.vc.valid = false
@@ -310,6 +383,13 @@ func (m *Model) refederate() {
 // screen for the phone, or a connection state (a host that just connected gets the phone's
 // subscriptions again).
 func (m *Model) onRemote(msg remote.Msg) tea.Cmd {
+	known := false
+	for _, h := range m.hostList {
+		known = known || (h.Name == msg.Host && h.Enabled)
+	}
+	if !known { // removed or disabled meanwhile: a late message must not bring its view back
+		return nil
+	}
 	v := m.remotes[msg.Host]
 	if msg.Gen < v.gen { // a replaced connection's last words
 		return nil
@@ -357,16 +437,23 @@ func (m *Model) onRemote(msg remote.Msg) tea.Cmd {
 		m.runKeyCommand(msg.Request)
 	}
 	if msg.Snap != nil {
-		v.snap, v.hasSnap, changed = msg.Snap.ToMerge(), true, true
+		v.snap, v.hasSnap, v.lostAt, changed = msg.Snap.ToMerge(), true, time.Time{}, true
 	}
-	if msg.Event == nil && msg.Snap == nil && msg.Request == "" { // a state transition
+	if msg.Err != "" { // a jump that failed over there
+		m.fail(msg.Host + ": " + msg.Err)
+	}
+	if msg.Event == nil && msg.Snap == nil && msg.Request == "" && msg.Err == "" { // a state transition
 		changed = v.state != msg.State || v.detail != msg.Detail
 		v.state, v.detail, v.retryAt = msg.State, msg.Detail, msg.RetryAt
 		if msg.Hello != nil {
 			v.hello = msg.Hello
 		}
-		if msg.State != remote.Connected && msg.State != remote.Stale { // its agents leave with it
-			v.snap, v.hasSnap = merge.Snapshot{}, false
+		switch {
+		case v.up(): // a lost view stays marked until the new connection sends its own
+		case !keepsView(msg.State):
+			v.snap, v.hasSnap, v.lostAt = merge.Snapshot{}, false, time.Time{}
+		case v.hasSnap && v.lostAt.IsZero():
+			v.lostAt = time.Now().Round(0)
 		}
 	}
 	m.remotes[msg.Host] = v
@@ -388,205 +475,14 @@ func (m Model) retryCountdown() bool {
 	return false
 }
 
-// swapMu serializes swaps: two in flight (a key and a request, say) must not both act on the
-// same idea of which pane is in front.
-var swapMu sync.Mutex
-
-// siblingPane picks the other pane of the sidebar's window from list-panes output.
-func siblingPane(out, sidebar string) string {
-	for _, id := range strings.Fields(out) {
-		if id != sidebar {
-			return id
-		}
-	}
-	return ""
-}
-
-// observedRight asks tmux which pane sits next to the sidebar; fallback when it cannot say.
-func observedRight(outer tmux.Client, sidebar, fallback string) string {
-	if outer == nil || sidebar == "" {
-		return fallback
-	}
-	out, err := outer.Run("list-panes", "-t", sidebar, "-F", "#{pane_id}")
-	if err != nil {
-		return fallback
-	}
-	if sib := siblingPane(out, sidebar); sib != "" {
-		return sib
-	}
-	return fallback
-}
-
-// swapCmd brings host's work pane next to the sidebar. swap-pane moves only the two work
-// panes, so the sidebar never resizes or re-pins; a zoomed window (flok hide) is un-zoomed
-// around the swap and zoomed again on the new pane. The pane it swaps out is the one tmux
-// reports next to the sidebar at that moment, and which host owns it comes from runtime.json,
-// so a stale idea of the front never swaps the wrong pane. then runs afterwards with the new
-// front pane (a goto on that host, focusing it) and its error is reported.
-func (m Model) swapCmd(host string, then func(pane string) error) tea.Cmd {
-	outer, right, sess, bin, sidebar, cur := m.d.Outer, m.d.RightPane, m.d.Cfg.Outer.Session, m.d.Bin, m.d.SidebarPane, m.front
-	if host == cur {
-		if then == nil {
-			return nil
-		}
-		return func() tea.Msg { return switchedMsg{then(right)} }
-	}
-	if outer == nil || right == "" {
-		return nil
-	}
-	return func() tea.Msg {
-		swapMu.Lock()
-		defer swapMu.Unlock()
-		wp, err := launcher.ScanWorkPanes(outer) // panes by what they run, not by where they sit
-		if err != nil {
-			return frontMsg{host, "", err}
-		}
-		right = observedRight(outer, sidebar, right)
-		cur = ""
-		for name, p := range wp.Hosts {
-			if p == right {
-				cur = name
-			}
-		}
-		target := wp.Local
-		if host != "" {
-			target = wp.Hosts[host]
-			if target == "" {
-				hp, err := launcher.EnsureHostPane(outer, sess, bin, host)
-				if err != nil {
-					return frontMsg{host, "", err}
-				}
-				target = hp.Pane
-			}
-		}
-		if target == "" {
-			return frontMsg{host, "", errors.New("no work pane for " + hostLabel(host))}
-		}
-		if target != right {
-			zoomed, _ := tmux.Display(outer, right, "#{window_zoomed_flag}")
-			var args []string
-			if zoomed == "1" {
-				args = append(args, "resize-pane", "-Z", "-t", right, ";")
-			}
-			args = append(args, "swap-pane", "-d", "-s", target, "-t", right)
-			if zoomed == "1" {
-				args = append(args, ";", "resize-pane", "-Z", "-t", target)
-			}
-			if _, err := outer.Run(args...); err != nil {
-				return frontMsg{host, "", err}
-			}
-		}
-		_ = launcher.UpdateRuntime(func(r *launcher.Runtime) {
-			if wp.Local != "" {
-				r.LocalPane = wp.Local
-			}
-			if r.FrontHost != host {
-				r.PreviousFront = hostLabel(r.FrontHost)
-			}
-			r.RightPane, r.FrontHost = target, host
-		})
-		if then != nil {
-			err = then(target)
-		}
-		return frontMsg{host, target, err}
-	}
-}
-
-// resyncFront follows the pane tmux really shows next to the sidebar when it is not the one the
-// sidebar believes (a raced swap, a stray swap-pane, a work pane that died): the front host and
-// runtime.json are corrected, or the local pane is brought back when the sidebar is alone.
-func (m *Model) resyncFront(actual string) tea.Cmd {
-	if actual == m.d.RightPane || !m.hostsApplied {
-		return nil
-	}
-	var wp launcher.WorkPanes
-	err := errors.New("no outer")
-	if m.d.Outer != nil {
-		wp, err = launcher.ScanWorkPanes(m.d.Outer)
-	}
-	if err != nil {
-		rt, rerr := launcher.ReadRuntime()
-		if rerr != nil {
-			return nil
-		}
-		wp = launcher.WorkPanes{Local: rt.LocalPane, Hosts: map[string]string{}}
-		for name, hp := range rt.Hosts {
-			wp.Hosts[name] = hp.Pane
-		}
-	}
-	if actual == "" { // nothing next to the sidebar: the work pane went away
-		return m.recoverCmd(wp.Local)
-	}
-	host, known := "", actual == wp.Local
-	for name, p := range wp.Hosts {
-		if p == actual {
-			host, known = name, true
-		}
-	}
-	if !known {
-		return nil // not one of ours: leave it alone
-	}
-	m.debugf("front resync: %s (%s) was %s (%s)", hostLabel(host), actual, hostLabel(m.front), m.d.RightPane)
-	m.front, m.d.RightPane = host, actual
-	_ = launcher.UpdateRuntime(func(r *launcher.Runtime) { r.RightPane, r.FrontHost = actual, host })
-	m.syncVisible()
-	m.refederate()
-	m.publish()
-	m.clamp()
-	return nil
-}
-
-// recoverCmd puts the local work pane back next to a sidebar left alone in its window. When the
-// local attach loop is gone altogether (its pane was killed), a new one is started there and
-// the sidebar respawns itself on it: the inner client's tty it watches went with the old pane.
-func (m Model) recoverCmd(local string) tea.Cmd {
-	outer, sidebar, bin := m.d.Outer, m.d.SidebarPane, m.d.Bin
-	if outer == nil || sidebar == "" {
-		return nil
-	}
-	return func() tea.Msg {
-		swapMu.Lock()
-		defer swapMu.Unlock()
-		if observedRight(outer, sidebar, "") != "" {
-			return nil // something arrived meanwhile
-		}
-		if local == "" { // only on tmux's word that no loop runs: a failed scan fell back to runtime.json
-			wp, err := launcher.ScanWorkPanes(outer)
-			if err != nil {
-				return nil
-			}
-			local = wp.Local
-		}
-		if local == "" {
-			if bin == "" {
-				return nil
-			}
-			pane, err := launcher.RestoreLocalPane(outer, sidebar, bin)
-			if err == nil {
-				_, err = outer.Run("respawn-pane", "-k", "-t", sidebar, launcher.SidebarCommand(bin, pane))
-			}
-			return frontMsg{"", pane, err}
-		}
-		if _, err := outer.Run("join-pane", "-d", "-h", "-s", local, "-t", sidebar, ";", "select-layout", "-t", sidebar, "main-vertical"); err != nil {
-			return frontMsg{"", "", err}
-		}
-		_ = launcher.UpdateRuntime(func(r *launcher.Runtime) { r.RightPane, r.FrontHost = local, "" })
-		return frontMsg{"", local, nil}
-	}
-}
-
 // gotoCmd moves to a session/pane on host: through the local client, a goto frame (full) or
 // switch-client over ssh (plain), after bringing that host's work pane to the front when
 // another one is there. The pane is marked seen on its host.
 func (m Model) gotoCmd(host, sess, win, pane string, keepFocus bool) tea.Cmd {
-	inner, tty, outer, onSwitch, rem := m.d.Inner, m.local.Focus.ClientTTY, m.d.Outer, m.d.OnSwitch, m.remote
-	if pane != "" {
-		if host == "" {
-			m.p.MarkSeen(pane)
-		} else if rem != nil {
-			rem.MarkSeen(host, pane)
-		}
+	if why := m.notConnected(host); why != "" { // a lost host's rows are still listed; its parked pane is no place to go
+		return func() tea.Msg { return switchedMsg{errors.New(why)} }
 	}
+	inner, tty, outer, onSwitch, rem := m.d.Inner, m.local.Focus.ClientTTY, m.d.Outer, m.d.OnSwitch, m.remote
 	remoteTTY, mode := "", hosts.ModeFull
 	if v, ok := m.remotes[host]; ok {
 		remoteTTY = v.snap.Focus.ClientTTY
@@ -594,6 +490,7 @@ func (m Model) gotoCmd(host, sess, win, pane string, keepFocus bool) tea.Cmd {
 	if h, ok := m.hostSet.Get(host); ok {
 		mode = h.Mode
 	}
+	local := "" // the local pane the jump reached, set and read on the command's goroutine
 	do := func(front string) error {
 		var err error
 		switch {
@@ -608,7 +505,15 @@ func (m Model) gotoCmd(host, sess, win, pane string, keepFocus bool) tea.Cmd {
 				err = nav.Go(c, remoteTTY, sess, win, pane)
 			}
 		default:
-			err = rem.Goto(host, sess, win, pane)
+			err = rem.Goto(host, sess, win, pane) // a refusal there comes back as remote.Msg.Err
+		}
+		if err == nil && pane != "" { // seen once it is on screen; a serve marks it itself when its jump worked
+			switch {
+			case host == "":
+				local = pane
+			case mode == hosts.ModePlain:
+				rem.MarkSeen(host, pane)
+			}
 		}
 		if err == nil && !keepFocus && outer != nil && front != "" {
 			_, _ = outer.Run("select-pane", "-t", front)
@@ -618,11 +523,28 @@ func (m Model) gotoCmd(host, sess, win, pane string, keepFocus bool) tea.Cmd {
 		}
 		return err
 	}
-	if host != m.front {
-		return m.swapCmd(host, do)
-	}
 	right := m.d.RightPane
-	return func() tea.Msg { return switchedMsg{do(right)} }
+	jump := func() tea.Msg { return switchedMsg{do(right)} }
+	if host != m.front {
+		jump = m.swapCmd(host, do)
+	}
+	if jump == nil || host != "" {
+		return jump
+	}
+	return func() tea.Msg {
+		if msg := jump(); local == "" {
+			return msg
+		} else {
+			return seenMsg{local, msg}
+		}
+	}
+}
+
+// seenMsg is a jump's result with the local pane it reached: the poller, which only Update may
+// touch, marks it seen.
+type seenMsg struct {
+	pane string
+	next tea.Msg
 }
 
 // hostKey runs a servers-panel key on the selected row: c connect, d disconnect, r reconnect
@@ -655,8 +577,13 @@ func (m Model) hostKey(k, host string) (tea.Model, tea.Cmd) {
 			}
 		})
 	case "x":
+		widen, ok := m.widen()
+		if !ok {
+			m.fail("x: the rail has no room for the question, widen the sidebar first")
+			return m, nil
+		}
 		m.confirmRemove = host
-		return m, nil
+		return m, widen
 	case "i":
 		m.openHostInfo(host)
 		return m, nil
@@ -743,7 +670,9 @@ func (m Model) removeHostCmd(host string) tea.Cmd {
 
 // openHostInfo shows a host's details in the help overlay.
 func (m *Model) openHostInfo(host string) {
-	h := NewHelp(m.theme, []keys.Section{m.hostInfoSection(host)}, false)
+	sec := m.hostInfoSection(host)
+	h := NewHelp(m.theme, []keys.Section{sec}, false)
+	h.title, h.rows = sec.Name, h.rows[1:] // the title says whose details these are, no header repeats it
 	h.width, h.height = m.width, m.height
 	m.help = &h
 }
@@ -785,6 +714,9 @@ func (m Model) hostInfoSection(host string) keys.Section {
 		if v.hello.Hostname != "" && v.hello.Hostname != h.Target {
 			rows = append(rows, row("hostname", v.hello.Hostname))
 		}
+	}
+	if !v.lostAt.IsZero() {
+		rows = append(rows, row("last seen", v.lostAt.Local().Format("15:04:05")+", its agents are listed as they were then"))
 	}
 	if v.hasSnap {
 		rows = append(rows, row("sessions", strconv.Itoa(len(v.snap.Spaces))),
@@ -897,6 +829,9 @@ func (m Model) hostRowParts(i int) (name, glyph string, col lipgloss.Color, deta
 	switch st {
 	case remote.Connected:
 		counts(v.snap)
+		if !v.lostAt.IsZero() { // just back: the numbers are from before
+			glyph, col, dcol = "◌", t.Comment, t.Comment
+		}
 	case remote.Stale:
 		counts(v.snap)
 		detail, dcol = "stale", t.Orange
@@ -968,13 +903,13 @@ func (m Model) hostRow(i, w int) string {
 	if gap < 0 {
 		gap = 0
 	}
-	row := lead + base.Foreground(col).Render(glyph) + base.Render(" ") + nameStyle.Render(name)
+	row := lead + base.Foreground(t.On(base, col)).Render(glyph) + base.Render(" ") + nameStyle.Render(name)
 	if tag != "" {
-		row += base.Render(" ") + base.Foreground(t.Comment).Render(tag)
+		row += base.Render(" ") + base.Foreground(t.On(base, t.Comment)).Render(tag)
 	}
 	row += base.Render(strings.Repeat(" ", gap))
 	if detail != "" {
-		row += base.Render(" ") + base.Foreground(dcol).Render(detail)
+		row += base.Render(" ") + base.Foreground(t.On(base, dcol)).Render(detail)
 	}
 	return pad(row, w, base)
 }

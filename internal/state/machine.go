@@ -2,6 +2,7 @@
 package state
 
 import (
+	"strings"
 	"time"
 
 	"github.com/w4jnl/flok/internal/agent"
@@ -54,6 +55,9 @@ func Apply(a *agent.Agent, ev agent.Event, focused func() bool, now time.Time) E
 			a.TurnStarted = now
 		}
 	case agent.EvToolEnd:
+		if a.State == agent.Blocked && otherTool(a, ev) {
+			break // a parallel tool (or a subagent's) finished: the prompt is still up
+		}
 		set(agent.Working)
 		a.CurrentTool, a.ToolDetail, a.Reason, a.Form = "", "", "", nil
 		if a.TurnStarted.IsZero() {
@@ -70,14 +74,16 @@ func Apply(a *agent.Agent, ev agent.Event, focused func() bool, now time.Time) E
 		bare := reason == "permission" && ev.ToolUseID == ""
 		dup := a.State == agent.Blocked && ((ev.ToolUseID != "" && ev.ToolUseID == a.LastToolUseID) || (ev.ToolUseID == "" && (sameBlock(a.Reason, reason) || bare)))
 		set(agent.Blocked)
+		if ev.ToolUseID != "" {
+			a.LastToolUseID = ev.ToolUseID
+		} else if !(dup && (bare || a.Reason == reason)) {
+			a.LastToolUseID = "" // another prompt, which did not say its id: the old one names nothing here
+		}
 		if !(dup && bare && a.Reason != "") {
 			a.Reason = reason
 		}
 		if ev.Form != nil || !dup { // the form goes with its question; the same block announced again without it keeps it
 			a.Form = ev.Form
-		}
-		if ev.ToolUseID != "" {
-			a.LastToolUseID = ev.ToolUseID
 		}
 		if !dup {
 			addNotification(a, "blocked", now)
@@ -109,6 +115,17 @@ func Apply(a *agent.Agent, ev agent.Event, focused func() bool, now time.Time) E
 		fx.Delete = true
 	}
 	return fx
+}
+
+// otherTool reports whether a tool end belongs to another tool use than the one the agent is
+// blocked on. The ids decide when both sides have one, the tool names otherwise; a block that
+// names neither is ended by any tool end, as it cannot be told apart.
+func otherTool(a *agent.Agent, ev agent.Event) bool {
+	if ev.ToolUseID != "" && a.LastToolUseID != "" {
+		return ev.ToolUseID != a.LastToolUseID
+	}
+	tool, ok := strings.CutPrefix(a.Reason, "permission:")
+	return ok && ev.Tool != "" && ev.Tool != tool
 }
 
 // sameBlock treats "permission" and "permission:Bash" as the same pending block.

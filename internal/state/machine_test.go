@@ -213,3 +213,45 @@ func TestCwdPinnedToTheSessionStart(t *testing.T) {
 		t.Fatalf("a session start always names the row: %q", a.Cwd)
 	}
 }
+
+// A permission prompt stays while another tool (a parallel one, a subagent's) ends; its own
+// tool's end, and any tool start, clears it. The ids decide when both sides have one, else the
+// tool names.
+func TestToolEndLeavesAnotherToolsPrompt(t *testing.T) {
+	away := func() bool { return false }
+	now := time.Now()
+	block := func(reason, tool, id string) agent.Event {
+		return agent.Event{Kind: agent.EvBlocked, Reason: reason, Tool: tool, ToolUseID: id}
+	}
+	end := func(tool, id string) agent.Event {
+		return agent.Event{Kind: agent.EvToolEnd, Tool: tool, ToolUseID: id}
+	}
+	for _, tc := range []struct {
+		name   string
+		events []agent.Event
+		want   agent.State
+	}{
+		{"another tool", []agent.Event{block("permission", "Bash", ""), end("Read", "")}, agent.Blocked},
+		{"another tool, only the end has an id", []agent.Event{block("permission", "Bash", ""), end("Read", "t9")}, agent.Blocked},
+		{"another use of the same tool", []agent.Event{block("permission", "Bash", "t1"), end("Bash", "t2")}, agent.Blocked},
+		{"its own end by id", []agent.Event{block("permission", "Bash", "t1"), end("Bash", "t1")}, agent.Working},
+		{"its own end by name", []agent.Event{block("permission", "Bash", ""), end("Bash", "t1")}, agent.Working},
+		{"a later start", []agent.Event{block("permission", "Bash", "t1"), {Kind: agent.EvToolStart, Tool: "Read", ToolUseID: "t2"}}, agent.Working},
+		{"a prompt that names nothing", []agent.Event{block("permission", "", ""), end("Read", "t2")}, agent.Working},
+		{"a question answered", []agent.Event{block("question", "AskUserQuestion", "q1"), block("question", "AskUserQuestion", ""), end("AskUserQuestion", "q1")}, agent.Working},
+		{"a question, another tool ends", []agent.Event{block("question", "AskUserQuestion", "q1"), end("Read", "t2")}, agent.Blocked},
+		{"the bare notification keeps the id", []agent.Event{block("permission", "Bash", "t1"), block("permission", "", ""), end("Bash", "t2")}, agent.Blocked},
+		{"the next prompt without an id", []agent.Event{block("permission", "Bash", "t1"), block("permission", "Write", ""), end("Write", "t2")}, agent.Working},
+	} {
+		a := agent.Agent{PaneID: "%1"}
+		for _, ev := range append([]agent.Event{{Kind: agent.EvPrompt}}, tc.events...) {
+			Apply(&a, ev, away, now)
+		}
+		if a.State != tc.want {
+			t.Errorf("%s: %s (%s), want %s", tc.name, a.State, a.Reason, tc.want)
+		}
+		if tc.want == agent.Blocked && a.Reason == "" {
+			t.Errorf("%s: the reason is gone", tc.name)
+		}
+	}
+}

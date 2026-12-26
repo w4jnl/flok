@@ -334,6 +334,11 @@ func (m Model) setCapture(ref string, on bool) {
 			return
 		}
 		if on && m.linker != nil {
+			if why := m.notConnected(h.Name); why != "" { // resubscribeHost asks again once it is back
+				m.linker.Screen(ref, why+", its agents are shown as they were last seen\n")
+				m.linker.Feed(ref, feed.Feed{Reset: true, Note: why + "; the screen follows when it is back"})
+				return
+			}
 			if v, ok := m.remotes[h.Name]; ok && v.hello != nil && !v.hello.Has(proto.FeatureFeed) {
 				m.linker.Feed(ref, feed.Feed{Reset: true, Note: "flok" + versionWord(v.hello.Version) + " on " + h.Name + " predates the feed: it needs an upgrade (flok host install " + h.Name + "); the screen is shown instead"})
 			}
@@ -492,16 +497,14 @@ func (m *Model) feedSubs() tea.Cmd {
 			note = "no feed from a plain-mode host; the screen is shown instead"
 		case !found:
 			continue
-		case a.Transcript != "":
-			sub.tail = feed.NewTail(a.Transcript)
-			jobs = append(jobs, job{ref, sub.tail})
-			continue
-		case a.Kind == "copilot":
-			note = "Copilot CLI keeps no transcript flok can read; the screen is shown instead"
-		case !a.HasHooks:
-			note = "no feed without hooks (flok install); the screen is shown instead"
 		default:
-			note = "no transcript named yet: the agent's next event names it; the screen is shown instead"
+			path, why := remote.FeedSource(a, a.HasHooks)
+			if path != "" {
+				sub.tail = feed.NewTail(path)
+				jobs = append(jobs, job{ref, sub.tail})
+				continue
+			}
+			note = why
 		}
 		if note != sub.note {
 			sub.note = note

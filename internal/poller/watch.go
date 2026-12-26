@@ -11,18 +11,7 @@ import (
 	"github.com/w4jnl/flok/internal/state"
 )
 
-// WatchStore pushes a (coalesced) signal whenever a hook record, seen mark or request changes,
-// or the sidebar-hidden, terminal-theme, keep-awake or link-off marker flips. The state dir root also sees the
-// sidebar's own snapshot.json writes; those are ignored by name.
-func WatchStore(dir string, ch chan struct{}) {
-	w, err := watchStore(dir)
-	if err != nil {
-		return
-	}
-	watchLoop(w, dir, ch)
-}
-
-// watchStore opens the watcher; watchLoop runs until the watcher is closed (Poller.Close).
+// watchStore opens the watcher on the state dir; watchLoop runs until it is closed (Poller.Close).
 func watchStore(dir string) (*fsnotify.Watcher, error) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -36,6 +25,9 @@ func watchStore(dir string) (*fsnotify.Watcher, error) {
 	return w, nil
 }
 
+// watchLoop pushes a (coalesced) signal whenever a hook record, seen mark or request changes,
+// or the sidebar-hidden, terminal-theme, keep-awake or link-off marker flips. The state dir
+// root also sees the sidebar's own snapshot.json writes; those are ignored by name.
 func watchLoop(w *fsnotify.Watcher, dir string, ch chan struct{}) {
 	dir = filepath.Clean(dir)
 	for ev := range w.Events {

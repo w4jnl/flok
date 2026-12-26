@@ -6,6 +6,7 @@ import (
 	"github.com/w4jnl/flok/internal/agent"
 	"github.com/w4jnl/flok/internal/link/wire"
 	"github.com/w4jnl/flok/internal/push"
+	"github.com/w4jnl/flok/internal/remote"
 )
 
 // pushMinGap drops a repeat of the same kind for the same pane that follows within it.
@@ -24,6 +25,9 @@ func (m *Model) notePush() {
 	for _, a := range m.fed.Agents {
 		key := agent.PaneRef{Host: a.Host, ID: a.PaneID}.String()
 		seen[key] = true
+		if a.Stale { // as it was before its host was lost: no news until the host is back
+			continue
+		}
 		prev, had := m.pushPrev[key]
 		m.pushPrev[key] = a.State
 		if !m.pushPrimed || (had && prev == a.State) || (!had && m.pushPrimed && a.State != agent.Blocked) {
@@ -55,9 +59,26 @@ func (m *Model) notePush() {
 		}
 	}
 	for key := range m.pushPrev {
-		if !seen[key] {
+		if !seen[key] && !m.mayReturn(key) {
 			delete(m.pushPrev, key)
 		}
 	}
 	m.pushPrimed = true
+}
+
+// mayReturn says whether an agent that left the view may come back with its host: the host is
+// away, so what was announced about the agent stays known. A reconnect then repeats nothing,
+// and an agent that finished meanwhile is announced once.
+func (m Model) mayReturn(key string) bool {
+	pr, err := agent.ParsePaneRef(key)
+	if err != nil || pr.Host == "" {
+		return false
+	}
+	for _, h := range m.hostList {
+		if h.Name == pr.Host {
+			v := m.remotes[h.Name]
+			return h.Enabled && !v.current() && v.state != remote.NoServer
+		}
+	}
+	return false
 }

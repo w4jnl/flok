@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"os/exec"
@@ -124,6 +125,17 @@ func Argv(cfg config.Hosts, stateDir string, h hosts.Host, tty bool, remoteCmd s
 		argv = append(argv, remoteCmd)
 	}
 	return argv
+}
+
+// ClientOption is the tmux user option in which this flok's work pane on a host leaves the tty
+// of its client when it attaches (launcher.AttachLoopHost), so jumps and the focus follow that
+// client and not whichever one somebody used last. Each flok has its own, from the machine and
+// its state dir: two of them may be attached to the same host.
+func ClientOption(stateDir string) string {
+	host, _ := os.Hostname()
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(host + "\x00" + stateDir))
+	return fmt.Sprintf("%s%08x", tmux.ClientOptionPrefix, h.Sum32())
 }
 
 // PathPrefix is the shell text put before every command run on a host: it appends [hosts]

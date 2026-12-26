@@ -80,18 +80,18 @@ func TestFocusHistoryAcrossServers(t *testing.T) {
 		t.Fatal("no other server with a live session")
 	}
 	// lastCmd: a target gives a command, nothing to go back to says so
-	if cmd := m.lastCmd("session"); cmd == nil || m.errText != "" {
-		t.Fatalf("lastCmd session: %v %q", cmd, m.errText)
+	if cmd := m.lastCmd("session"); cmd == nil || m.actionErr != "" {
+		t.Fatalf("lastCmd session: %v %q", cmd, m.actionErr)
 	}
 	m.history = m.history[:1]
-	if cmd := m.lastCmd("session"); cmd != nil || !strings.Contains(m.errText, "nowhere to go back to") {
-		t.Fatalf("lastCmd session: %v %q", cmd, m.errText)
+	if cmd := m.lastCmd("session"); cmd != nil || !strings.Contains(m.actionErr, "nowhere to go back to") {
+		t.Fatalf("lastCmd session: %v %q", cmd, m.actionErr)
 	}
-	m.errText = ""
-	if cmd := m.lastCmd("window"); cmd == nil || m.errText != "" { // locally tmux's own last-window still knows
-		t.Fatalf("lastCmd window falls back to tmux: %v %q", cmd, m.errText)
+	m.actionErr = ""
+	if cmd := m.lastCmd("window"); cmd == nil || m.actionErr != "" { // locally tmux's own last-window still knows
+		t.Fatalf("lastCmd window falls back to tmux: %v %q", cmd, m.actionErr)
 	}
-	if cmd := m.lastCmd("sideways"); cmd != nil || !strings.Contains(m.errText, "session, window, pane, agent or server") {
-		t.Fatalf("lastCmd bad kind: %v %q", cmd, m.errText)
+	if cmd := m.lastCmd("sideways"); cmd != nil || !strings.Contains(m.actionErr, "session, window, pane, agent or server") {
+		t.Fatalf("lastCmd bad kind: %v %q", cmd, m.actionErr)
 	}
 }

@@ -46,6 +46,7 @@ type Snapshot struct {
 	Focus      Focus
 	Unseen     int
 	Warnings   []string
+	Server     string   // the tmux server's identity (tmux.Snapshot.ServerID); "" in a federated view
 	NewlySeen  []string // panes the user is looking at whose seen mark should be persisted
 	// Corrections are hook states the fallbacks overruled (stale working/blocked). The caller
 	// writes them back to the hook record so the correction sticks instead of flapping.
@@ -85,6 +86,7 @@ type track struct {
 	unseen      int
 	idleTitle   int         // consecutive polls with an idle title
 	spinnerPoll int         // consecutive polls with a working title
+	spinnerAt   time.Time   // when that run of working titles began
 	screenIdle  int         // consecutive screen samples showing the idle prompt box
 	screenSeq   int         // screen sample already counted
 	regSeq      int         // registry sample already counted
@@ -176,7 +178,7 @@ func (t *Tracker) Build(in Inputs) Snapshot {
 	defer t.mu.Unlock()
 
 	focus, warn := ResolveFocus(in.Tmux, in.ClientTTY)
-	out := Snapshot{Focus: focus, TakenAt: now}
+	out := Snapshot{Focus: focus, TakenAt: now, Server: in.Tmux.ServerID()}
 	if warn != "" {
 		out.Warnings = append(out.Warnings, warn)
 	}
@@ -231,6 +233,9 @@ func (t *Tracker) Build(in Inputs) Snapshot {
 		case tOK && titleState == agent.Idle:
 			tr.idleTitle, tr.spinnerPoll = tr.idleTitle+1, 0
 		case tOK && titleState == agent.Working:
+			if tr.spinnerPoll == 0 {
+				tr.spinnerAt = now
+			}
 			tr.idleTitle, tr.spinnerPoll = 0, tr.spinnerPoll+1
 		default:
 			tr.idleTitle, tr.spinnerPoll = 0, 0
@@ -279,7 +284,7 @@ func (t *Tracker) Build(in Inputs) Snapshot {
 				// means the prompt is gone (dismissed with Esc).
 				if tr.screenIdle >= 2 {
 					out.Corrections = append(out.Corrections, Correction{PaneID: p.ID, From: a.State, Since: a.StateSince, Reason: "prompt gone"})
-					a.State, a.Reason, a.Form = agent.Idle, "", nil
+					a.Rest()
 				}
 			case agent.Working, agent.Paused:
 				// An interrupted turn (Esc), a usage-limit cut-off or an errored turn emits no hook.
@@ -302,13 +307,13 @@ func (t *Tracker) Build(in Inputs) Snapshot {
 						why = "registry idle"
 					}
 					out.Corrections = append(out.Corrections, Correction{PaneID: p.ID, From: a.State, Since: a.StateSince, Reason: why})
-					a.State, a.CurrentTool, a.ToolDetail, a.TurnStarted = agent.Idle, "", "", time.Time{}
+					a.Rest()
 				}
-			default: // hooks missed a prompt (resumed session): trust the spinner
+			default: // hooks missed a prompt (resumed session): trust the spinner, from when it appeared
 				if tr.spinnerPoll >= 2 {
-					a.State, a.StateSince = agent.Working, tr.since
+					a.State, a.StateSince = agent.Working, tr.spinnerAt
 					if a.TurnStarted.IsZero() {
-						a.TurnStarted = tr.since
+						a.TurnStarted = tr.spinnerAt
 					}
 				}
 			}

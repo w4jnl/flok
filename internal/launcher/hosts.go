@@ -147,20 +147,28 @@ func KillHostPane(outer tmux.Client, name string) error {
 // server runs there create a session (the host's --session, else [hosts] session), so a host
 // that only has tmux installed still gets a server the moment it is connected. A host with its
 // own session name always lands in that session. TERM is overridden when the host lacks the
-// outer's terminfo.
-func hostAttachCommand(h hosts.Host, defaultSession string) string {
+// outer's terminfo. Once attached, the client's tty goes into clientOption (remote.ClientOption),
+// so jumps on that host move this client and not another one attached there.
+func hostAttachCommand(h hosts.Host, defaultSession, clientOption string) string {
 	tm := []string{"tmux"}
 	if h.Socket != "" {
 		tm = append(tm, "-L", h.Socket)
 	}
+	run := func(args ...string) string {
+		args = append(append([]string(nil), tm...), args...)
+		if clientOption != "" {
+			args = append(args, ";", "set-option", "-gqF", clientOption, "#{client_tty}")
+		}
+		return tmux.ShellJoin(args)
+	}
 	var cmd string
 	switch {
 	case h.Session != "":
-		cmd = tmux.ShellJoin(append(tm, "new-session", "-A", "-s", h.Session))
+		cmd = run("new-session", "-A", "-s", h.Session)
 	case defaultSession != "":
-		cmd = tmux.ShellJoin(append(tm, "attach-session")) + " || " + tmux.ShellJoin(append(tm, "new-session", "-s", defaultSession))
+		cmd = run("attach-session") + " || " + run("new-session", "-s", defaultSession)
 	default:
-		cmd = tmux.ShellJoin(append(tm, "attach-session"))
+		cmd = run("attach-session")
 	}
 	if h.Term != "" {
 		cmd = "export TERM=" + tmux.ShellQuote(h.Term) + "; " + cmd
@@ -227,7 +235,7 @@ func AttachLoopHost(cfg config.Config, name string) error {
 			fmt.Printf("\033[2J\033[Hflok: %s disconnected\n", name)
 			return nil
 		}
-		argv := remote.Argv(cfg.Hosts, stateDir, h, true, remote.WithPath(cfg.Hosts, hostAttachCommand(h, cfg.Hosts.Session)))
+		argv := remote.Argv(cfg.Hosts, stateDir, h, true, remote.WithPath(cfg.Hosts, hostAttachCommand(h, cfg.Hosts.Session, remote.ClientOption(stateDir))))
 		fmt.Print("\033[2J\033[H")
 		var tail strings.Builder
 		cmd := exec.Command(argv[0], argv[1:]...)
