@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -124,19 +125,29 @@ func (m *Model) lastCmd(kind string) tea.Cmd {
 	}
 	if !ok {
 		// nothing flok saw in this window or session: tmux's own memory of the local server
-		// still knows (moves from before flok started); a host's does not reach us
+		// still knows (moves from before flok started, a visit shorter than a poll); a host's does not reach us
 		cur := m.fed.Focus
 		if len(m.history) > 0 {
 			cur = m.history[0]
 		}
-		if (kind == "window" || kind == "pane") && cur.Found && cur.Host == "" && m.d.Inner != nil {
+		tty := m.fed.Focus.ClientTTY
+		if tty == "" {
+			tty = m.clientTTY
+		}
+		if (kind == "window" || kind == "pane" || kind == "session" && tty != "") && cur.Found && cur.Host == "" && m.d.Inner != nil {
 			inner, sess := m.d.Inner, cur.SessionID
 			return func() tea.Msg {
 				args := []string{"last-window", "-t", sess}
-				if kind == "pane" {
+				switch kind {
+				case "pane":
 					args = []string{"last-pane", "-t", sess + ":"}
+				case "session":
+					args = []string{"switch-client", "-l", "-c", tty}
 				}
 				_, err := inner.Run(args...)
+				if err != nil && kind == "session" {
+					err = errors.New("last session: nowhere to go back to yet")
+				}
 				return switchedMsg{err}
 			}
 		}

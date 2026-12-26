@@ -82,7 +82,7 @@ One binary, several roles selected by subcommand (`internal/cli/root.go`):
   `ui/history.go`: `noteFocus` at the end of `refederate` records the front's focus, newest
   first, `lastTarget` walks it scoped like tmux: pane within the window, window within the
   session, session, agent pane and server anywhere, skipping gone sessions; `lastCmd` → `gotoCmd`/`frontCmd`,
-  with tmux's own last-window/last-pane as the local fallback; no sidebar → tmux's own last-*). `[keys] map` (`config.Keys.Map`,
+  with tmux's own last-window/last-pane/switch-client -l as the local fallback; no sidebar → tmux's own last-*). `[keys] map` (`config.Keys.Map`,
   `remote.KeyMap` validates against `IsKeyCommand`) adds user keys to both key sets: locally
   `InstallLocalKeys(…, extra)` binds them whatever they held (saved like `all`), on hosts
   `remote.Deps.ExtraKeys` rides in the `prefix` frame (`Frame.Keys`, `FeatureKeyMap`) for

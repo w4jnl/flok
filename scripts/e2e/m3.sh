@@ -11,6 +11,11 @@ expect "keys.json records what was bound" '"installed"' "$(cat "$T/state/keys.js
 expect "the server keys are bound too" "prefix +N +run-shell -b \"$BIN host next\"" "$keys"
 expect "... and F1 for the first server" "prefix +F1 +run-shell -b \"$BIN host front 1\"" "$keys"
 CLIENT=$(IN list-clients -F '#{client_tty}' | head -1)
+# the first visit elsewhere, over before the sidebar polls: tmux still knows where back is
+IN switch-client -c "$CLIENT" -t Alpha \; switch-client -c "$CLIENT" -t Beta
+"$BIN" last session
+expect_soon "last session after a visit shorter than a poll" '^Alpha$' IN display -p -t "$CLIENT" '#{client_session}'
+IN switch-client -c "$CLIENT" -t Beta
 
 # second agent in Beta so next/prev have somewhere to go
 IN new-window -t Beta -n agent2 -c "$T"

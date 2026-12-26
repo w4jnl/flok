@@ -48,7 +48,8 @@ updates this file first. Dates are the tag dates.
 - The help lists all messages, explains the symbols and scrolls to its end.
 - Another tool finishing no longer clears a permission prompt that is still open. Names given
   with `n` end with their tmux server, so a new pane does not inherit an old name.
-- `flok last session` right after a switch goes back; it did nothing within the first second.
+- `flok last session` right after a switch, or after a visit of less than a second, goes back; it
+  did nothing.
 
 **Commands and install**
 
