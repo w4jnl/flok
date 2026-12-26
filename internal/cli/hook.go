@@ -37,6 +37,8 @@ func hookFocus(cfg config.Config, check func() bool) func() bool {
 	return check
 }
 
+const maxHookPayload = 32 << 20
+
 // runHook is the receiver behind `flok hook <agent> [--event name]`. It must be fast,
 // silent and always exit 0: Copilot denies tools when a hook fails.
 func runHook(cfg config.Config, args []string) (code int) {
@@ -57,7 +59,9 @@ func runHook(cfg config.Config, args []string) (code int) {
 		}
 	}
 	pane := os.Getenv("TMUX_PANE")
-	data, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+	// a permission request for a large Write carries the whole file: cut, it would not parse and the
+	// agent would never show as blocked
+	data, _ := io.ReadAll(io.LimitReader(os.Stdin, maxHookPayload))
 	if pane == "" { // not inside tmux (herdr, plain terminal): nothing to track
 		return 0
 	}

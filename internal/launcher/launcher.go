@@ -71,40 +71,15 @@ func (r Runtime) Features() tmux.Features { return tmux.FeaturesFor(r.Version())
 // env(1) rather than tmux's -e flag, which new-session/split-window/respawn-pane only grew in
 // tmux 3.0-3.2 (RHEL 8 ships 2.7).
 func SidebarCommand(bin, rightPane string) string {
-	return "env FLOK_OUTER=1 FLOK_RIGHT_PANE=" + rightPane + " " + shellQuote(bin) + " sidebar"
+	return "env FLOK_OUTER=1 FLOK_RIGHT_PANE=" + rightPane + " " + tmux.ShellQuote(bin) + " sidebar"
 }
 
 func attachLoopCommand(bin string) string {
-	return "env FLOK_OUTER=1 " + shellQuote(bin) + " _attach-loop"
+	return "env FLOK_OUTER=1 " + tmux.ShellQuote(bin) + " _attach-loop"
 }
-
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func RuntimePath() string { return filepath.Join(config.StateDir(), "runtime.json") }
 func quitMarker() string  { return filepath.Join(config.StateDir(), "quit") }
-
-// writeJSONAtomic writes v to path via a uniquely named temp file and rename, so concurrent
-// writers never share a temp file.
-func writeJSONAtomic(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
 
 // withRuntimeLock serializes runtime.json read-modify-write cycles between `flok up`, the
 // sidebar and the nav commands.
@@ -122,7 +97,7 @@ func withRuntimeLock(fn func() error) error {
 }
 
 func WriteRuntime(r Runtime) error {
-	return withRuntimeLock(func() error { return writeJSONAtomic(RuntimePath(), r) })
+	return withRuntimeLock(func() error { return state.WriteJSONAtomic(RuntimePath(), r) })
 }
 
 func ReadRuntime() (Runtime, error) {
@@ -142,7 +117,7 @@ func UpdateRuntime(fn func(*Runtime)) error {
 			return err
 		}
 		fn(&r)
-		return writeJSONAtomic(RuntimePath(), r)
+		return state.WriteJSONAtomic(RuntimePath(), r)
 	})
 }
 
@@ -410,7 +385,8 @@ func isResurrectRestore(cmdline string) bool {
 	return strings.Contains(script, "resurrect") || strings.Contains(script, "continuum")
 }
 
-func barPIDFile() string { return filepath.Join(config.StateDir(), "flok-bar.pid") }
+func barPIDFile() string  { return filepath.Join(config.StateDir(), "flok-bar.pid") }
+func barLockFile() string { return filepath.Join(config.StateDir(), "flok-bar.lock") }
 
 // BarBinary finds flok-bar next to the flok binary, else on PATH.
 func BarBinary(bin string) (string, error) {
@@ -422,25 +398,37 @@ func BarBinary(bin string) (string, error) {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// BarRunning reports the pid from the pid file when that process is alive. A bar that died
-// under a still-attached `flok up` lingers as a zombie, which kill(0) still counts as alive, so
-// the process state is checked too.
+// BarRunning says whether a flok-bar runs, and its pid (0 when that is not known). The lock the bar
+// holds is the truth: a pid file outlives a crash or a restart of the Mac, and its number may be
+// another program's by then.
 func BarRunning() (int, bool) {
+	if !barLockHeld() {
+		return 0, false
+	}
 	data, err := os.ReadFile(barPIDFile())
 	if err != nil {
-		return 0, false
+		return 0, true
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || pid <= 0 {
-		return 0, false
-	}
-	if err := syscall.Kill(pid, 0); err != nil {
-		return pid, false
-	}
-	if out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output(); err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "Z") {
-		return pid, false
+	if err != nil || pid <= 0 || !isBar(pid) {
+		return 0, true
 	}
 	return pid, true
+}
+
+func barLockHeld() bool {
+	f, err := os.Open(barLockFile())
+	if err != nil {
+		return false // no bar ever ran here
+	}
+	defer f.Close() // which gives the lock back
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil
+}
+
+// isBar says whether the process is a flok-bar; nothing else is ever signalled.
+func isBar(pid int) bool {
+	out, err := exec.Command("ps", "-ww", "-o", "comm=", "-p", strconv.Itoa(pid)).Output()
+	return err == nil && filepath.Base(strings.TrimSpace(string(out))) == "flok-bar"
 }
 
 // StartBar launches flok-bar detached (single instance: a duplicate exits on its own flock).
@@ -461,15 +449,23 @@ func StartBar(cfg config.Config, bin string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	pid := cmd.Process.Pid
 	go func() { _ = cmd.Wait() }() // reap it if it exits while this `flok up` is still attached
-	return os.WriteFile(barPIDFile(), []byte(strconv.Itoa(pid)), 0o644)
+	return nil                     // the bar writes its pid once it holds the lock
 }
 
-// StopBar terminates flok-bar if the pid file names a live process.
+// StopBar ends flok-bar and waits a moment for it to go, so that a `flok up` right after starts a
+// new one instead of finding the old one's lock.
 func StopBar() {
-	if pid, running := BarRunning(); running {
+	pid, running := BarRunning()
+	if running && pid == 0 { // it may have just started and not written its pid yet
+		time.Sleep(100 * time.Millisecond)
+		pid, running = BarRunning()
+	}
+	if running && pid > 0 {
 		_ = syscall.Kill(pid, syscall.SIGTERM)
+		for i := 0; i < 20 && barLockHeld(); i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 	_ = os.Remove(barPIDFile())
 }
@@ -711,10 +707,17 @@ func Down(cfg config.Config) error {
 	forgetOuterSocket(inner)
 	remote.CloseMasters(cfg.Hosts, config.StateDir())
 	_ = remote.RestoreLocalKeys(inner, config.StateDir())
-	if err != nil && strings.Contains(err.Error(), "no server running") {
+	if err != nil && noServer(err.Error()) {
 		return nil
 	}
 	return err
+}
+
+// noServer reads tmux's two ways of saying that nothing listens on the socket: a server that went,
+// and a socket that was never made since the machine started. Nothing to stop is not a failure.
+func noServer(msg string) bool {
+	return strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "error connecting to") && (strings.Contains(msg, "No such file or directory") || strings.Contains(msg, "Connection refused"))
 }
 
 // SetTerminalFocus records whether the terminal window showing the outer client is focused

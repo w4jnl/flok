@@ -150,7 +150,7 @@ func (c hostCmd) openInstall(name string) int {
 		return c.fail(errors.New("no terminal is attached to flok"))
 	}
 	client := strings.SplitN(strings.TrimSpace(clients), "\n", 2)[0]
-	cmd := shellQuote(binPath()) + " host install " + shellQuote(name) + " --wait"
+	cmd := tmux.ShellQuote(binPath()) + " host install " + tmux.ShellQuote(name) + " --wait"
 	if args := keys.PopupArgsTitled(outer.Features(), client, cmd, " flok install "+name+" "); args != nil {
 		_, err := outer.Run(args...)
 		return report(err)

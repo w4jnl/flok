@@ -19,12 +19,16 @@ only. It never talks to tmux itself: the sidebar publishes its merged view as a 
 `flok goto`. The title text is `○` when everything is idle, an animated `◐◓◑◒` while an agent
 works, and `● N` when N agents are waiting for you (the icon gains a dot as well); `⚡` follows
 the glyph while keep-awake is on (`◑ ⚡ ● 2`). The dropdown
-lists agents in the sidebar's order with the same state detail, remote ones tagged `@host`, and
+lists agents in the sidebar's order with the same state detail, remote ones tagged `@host` (`· lost`
+while the host is out of reach), at most `[bar] max_rows` of them with a `+N more` row for the rest
+that says how many of those wait, and
 once a host is registered a `servers` block: local first, then every host with its mode, agent
 count or connection state, the front one marked; a click brings that server's work pane to the
 front (`flok host front <name> --focus`). Below "Keep awake", a "Relay link" row (shown while
 the sidebar runs one) is checked unless the link is switched off, names what is wrong in its
-title, and switches it with a click (`flok link toggle`). With `[bar] enabled = true`,
+title, and switches it with a click (`flok link toggle`). When a click fails, the first row says why
+for a minute. With *Reduce motion* on in the Mac's accessibility settings neither the icon blinks nor
+the spinner turns, and VoiceOver reads the item as a sentence ("flok, 2 agents waiting for you"). With `[bar] enabled = true`,
 `flok up` starts the bar (single instance) and `flok down` or a detach ends it; the bar also quits
 by itself 30 s after flok disappears.
 
@@ -42,9 +46,10 @@ click brings that server's pane to the front), "Show
 flok" to bring the terminal window to the front, "Keep awake" to toggle it (checked while it is
 on), "Edit config…" to
 open `config.toml` (in a new tmux window with `[bar] editor`
-set, else with the default app), "Reload sidebar" to apply it, "Quit flok-bar" to remove the item
-(flok keeps running). The version row at the bottom opens the release notes (`CHANGELOG.md`,
-all releases newest first) and "GitHub repository" the source.
+set, else with the default app), "Reload sidebar" to apply it, the version row for the release
+notes (`CHANGELOG.md`, all releases newest first), "GitHub repository" for the source, and last
+"Quit flok-bar" to remove the item (flok keeps running). "Show flok", "Keep awake" and "Reload
+sidebar" are grey while flok does not run.
 
 ## Keep awake
 

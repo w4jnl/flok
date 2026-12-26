@@ -53,7 +53,8 @@ usage: flok <command>
   install     write a commented default config.toml if none exists, wire the Claude Code /
               Copilot CLI hooks and, with no tmux configuration at all, offer a starter
               tmux.conf (--config, --claude, --copilot, --tmux-conf; opt-in: --tmux prints
-              the key snippet, --tmux-resurrect the tmux-resurrect integration)
+              the key snippet, --tmux-resurrect the tmux-resurrect integration);
+              --remove takes flok's hooks out again
   resurrect   tmux-resurrect integration (save <state-file>; called by its save hook)
   menu        agents | sessions | servers: a tmux menu over the work pane (prefix A / S / @)
   last        session | window | pane | agent | server: back to the previous one
@@ -78,13 +79,37 @@ func Main(args []string) int {
 		usage()
 		return 2
 	}
+	// help and version first: they must answer whatever state config.toml is in
+	if text, ok := helpFor(args); ok {
+		fmt.Println(text)
+		return 0
+	}
+	switch args[0] {
+	case "version", "--version", "-V":
+		if stdoutIsTerminal() { // the lockup for people; "flok X.Y.Z" for scripts and the brew test
+			fmt.Println(Lockup(Version))
+		} else {
+			fmt.Println("flok", strings.TrimPrefix(Version, "v"))
+		}
+		return 0
+	}
+	if err := checkArgs(args); err != nil {
+		fmt.Fprintf(os.Stderr, "flok %s: %v\n\n%s\n", args[0], err, commandHelp(args[0]))
+		return 2
+	}
 	cfg, err := config.Load("")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "flok: config:", err)
-		return 1
+		var ok bool
+		if cfg, ok = withoutConfig(args[0], err); !ok {
+			fmt.Fprintln(os.Stderr, "flok: config:", err)
+			return 1
+		}
 	}
 	switch args[0] {
 	case "up":
+		for _, w := range cfg.Warnings {
+			fmt.Fprintln(os.Stderr, "flok:", w)
+		}
 		detach := len(args) > 1 && (args[1] == "--detach" || args[1] == "-d")
 		return report(launcher.Up(cfg, binPath(), detach))
 	case "down":
@@ -147,20 +172,58 @@ func Main(args []string) int {
 		return report(launcher.SetTerminalFocus(len(args) > 1 && args[1] == "1"))
 	case "completion":
 		return runCompletion(args[1:])
-	case "version", "--version", "-V":
-		if stdoutIsTerminal() { // the lockup for people; "flok X.Y.Z" for scripts and the brew test
-			fmt.Println(Lockup(Version))
-		} else {
-			fmt.Println("flok", strings.TrimPrefix(Version, "v"))
-		}
-		return 0
-	case "help", "-h", "--help":
-		usage()
-		return 0
 	}
 	fmt.Fprintf(os.Stderr, "flok: unknown command %q\n\n", args[0])
 	usage()
 	return 2
+}
+
+// withoutConfig is what a command runs with when config.toml does not parse: the defaults, for the
+// commands that must work all the same, or ok = false. Those are the hook (Copilot denies every
+// tool when one fails, and Claude's states would freeze; it says so once in hook.log, never on its
+// output), its worker, the outer's focus hook, and the commands that stop flok or help to repair
+// the file. The sockets of a running flok come from runtime.json, so `flok down` stops the right
+// one without the file that named it.
+func withoutConfig(cmd string, err error) (config.Config, bool) {
+	cfg := config.Default()
+	switch cmd {
+	case "hook":
+		logConfigError(err)
+		return cfg, true
+	case "_notes-import", "_focus":
+		return cfg, true
+	case "down", "doctor", "edit-config", "reload":
+	default:
+		return cfg, false
+	}
+	if rt, rerr := launcher.ReadRuntime(); rerr == nil {
+		if rt.OuterSocket != "" {
+			cfg.Outer.Socket = rt.OuterSocket
+		}
+		if rt.InnerSocket != "" {
+			cfg.Inner.Socket = rt.InnerSocket
+		}
+	}
+	cfg.Warnings = []string{fmt.Sprintf("config.toml: %v", err)}
+	if cmd == "down" || cmd == "edit-config" { // doctor lists it, reload explains what it means there
+		fmt.Fprintf(os.Stderr, "flok: config.toml: %v (going on with the defaults)\n", err)
+	}
+	return cfg, true
+}
+
+// logConfigError writes a broken config.toml to hook.log once per state of the file, not once per
+// hook event: config-error in the state dir remembers what was said.
+func logConfigError(err error) {
+	said := err.Error()
+	if fi, serr := os.Stat(config.ConfigFile()); serr == nil {
+		said = fi.ModTime().UTC().Format(time.RFC3339Nano) + " " + said
+	}
+	mark := filepath.Join(config.StateDir(), "config-error")
+	if old, rerr := os.ReadFile(mark); rerr == nil && string(old) == said {
+		return
+	}
+	_ = os.WriteFile(mark, []byte(said), 0o600)
+	hookLog("config.toml: %v (the hooks go on with the defaults)", err)
 }
 
 func report(err error) int {
@@ -171,10 +234,6 @@ func report(err error) int {
 	return 0
 }
 
-// binPath is the absolute path of this executable, used in hook configs and tmux bindings.
-// Symlinks are kept on purpose: /opt/homebrew/bin/flok stays valid across `brew upgrade`,
-// the Cellar path behind it does not. On Linux os.Executable is already resolved, so a Cellar
-// path is mapped back to <prefix>/bin/flok when that link exists.
 // binPath is this executable for bindings, hooks and the outer panes: symlinks resolved, so a
 // start through ~/.local/bin/flok or another link binds the real binary (a link that goes away
 // later would leave every key answering "returned 127"), except that a Homebrew Cellar path is

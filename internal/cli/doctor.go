@@ -32,6 +32,13 @@ func runDoctor(cfg config.Config) int {
 	var out []check
 	add := func(level, format string, a ...any) { out = append(out, check{level, fmt.Sprintf(format, a...)}) }
 
+	for _, w := range cfg.Warnings { // a file that does not parse, keys flok does not know, values it cannot use
+		add("warn", "%s", w)
+	}
+	if fi, err := os.Stat(config.ConfigFile()); err == nil && fi.Mode().Perm()&0o077 != 0 && (cfg.Link.Token != "" || cfg.Link.Admin != "" || cfg.Notify.Token != "") {
+		add("warn", "%s holds a token and others on this machine can read it: chmod 600 it", config.ConfigFile())
+	}
+
 	// tmux: flok runs on 2.7 (RHEL 8) and newer; 3.3 has everything, older versions lose the
 	// features listed by tmux.Features.Degraded (RHEL 9 ships 3.2a)
 	ver := tmux.DetectVersion("")
@@ -140,6 +147,9 @@ func runDoctor(cfg config.Config) int {
 	if _, err := os.Stat(filepath.Dir(filepath.Dir(copilotHooksPath()))); err == nil {
 		if _, err := os.Stat(copilotHooksPath()); err == nil {
 			add("ok", "Copilot CLI hooks installed (%s)", copilotHooksPath())
+			if install.CopilotFailsClosed(copilotHooksPath()) {
+				add("warn", "Copilot CLI hooks would refuse every tool if flok were removed (run `flok install --copilot` for the safe form)")
+			}
 			for _, hookBin := range install.CopilotHookBinaries(copilotHooksPath()) {
 				if !fileExists(hookBin) {
 					add("fail", "Copilot CLI hooks call %s, which does not exist: no hook fires (run `%s install --copilot`)", hookBin, bin)
@@ -303,7 +313,9 @@ func runDoctor(cfg config.Config) int {
 	} else if cfg.Bar.Enabled {
 		if path, err := launcher.BarBinary(bin); err != nil {
 			add("warn", "[bar] enabled but flok-bar not found next to %s or on PATH", bin)
-		} else if pid, running := launcher.BarRunning(); running {
+		} else if pid, running := launcher.BarRunning(); running && pid == 0 {
+			add("warn", "menu bar: flok-bar running, but its pid is not known (`flok down` cannot end it; quit it from its menu)")
+		} else if running {
 			add("ok", "menu bar: flok-bar running (pid %d, %s)", pid, path)
 		} else {
 			add("ok", "menu bar: flok-bar at %s (starts with `flok up`)", path)

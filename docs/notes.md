@@ -108,7 +108,7 @@ flok sends the journal to `nt agent import` when the report changes in a way wor
 at the start, on a new block, on a wait, at a Stop, on an error and at the end. Not on every
 tool call. The hook only writes the journal and starts a small worker for that, detached, so
 neither the agent nor the sidebar's state ever waits on git or nt; the worker reads the branch
-and head, gives nt two seconds, and writes a failure to `hook.log` once per session. Every
+and head (two seconds at most, too), gives nt two seconds, and writes a failure to `hook.log` once per session. Every
 import carries the whole journal, so a missed one is repaired by the next. Journals of ended
 sessions are removed after 14 days.
 

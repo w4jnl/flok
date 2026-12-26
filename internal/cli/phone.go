@@ -163,7 +163,7 @@ func openCodePopup(c relayCmd, cmdArgs, title, window string) int {
 		return c.fail(errors.New("no terminal is attached to flok"))
 	}
 	client := strings.SplitN(strings.TrimSpace(clients), "\n", 2)[0]
-	cmd := shellQuote(binPath()) + " " + cmdArgs
+	cmd := tmux.ShellQuote(binPath()) + " " + cmdArgs
 	if args := keys.PopupArgsSized(outer.Features(), client, cmd, title, codePopupWidth, codePopupHeight); args != nil {
 		_, err := outer.Run(args...)
 		return report(err)

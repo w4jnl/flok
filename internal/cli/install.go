@@ -31,10 +31,20 @@ func copilotHooksPath() string {
 // [--tmux-resurrect]` (no flag = config and hooks, plus the offer of a starter tmux.conf when
 // there is none; the tmux snippet and the tmux-resurrect integration are opt-in: the sidebar
 // binds flok's keys itself).
+// `--remove` (with --claude or --copilot, or both without) takes the hooks out again.
 func runInstall(cfg config.Config, args []string) int {
 	want := map[string]bool{}
 	for _, a := range args {
 		want[a] = true
+	}
+	if want["--remove"] {
+		for _, a := range args {
+			if a != "--remove" && a != "--claude" && a != "--copilot" && a != "--all" {
+				fmt.Fprintf(os.Stderr, "flok install: --remove goes with --claude and --copilot, not %s\n", a)
+				return 2
+			}
+		}
+		return removeHooks(!want["--copilot"] || want["--claude"], !want["--claude"] || want["--copilot"])
 	}
 	all := len(args) == 0 || want["--all"]
 	bin := binPath()
@@ -103,12 +113,47 @@ func runInstall(cfg config.Config, args []string) int {
 		fmt.Println()
 		fmt.Print(install.TmuxSnippet(bin))
 	case all:
-		fmt.Println("tmux keys: the sidebar binds flok's keys in your tmux when it starts ([keys] bind); `flok install --tmux` prints a snippet for tmux.conf if you prefer that")
+		fmt.Println("tmux keys: the sidebar binds flok's keys in your tmux when it starts, and leaves the keys tmux or you already use alone: prefix o and prefix ? stay tmux's (flok's jump to the agent that waits, and its key list). `bind = \"all\"` under [keys] in config.toml takes those too; `flok install --tmux` prints a snippet for tmux.conf if you prefer that")
 	}
 	if want["--tmux-resurrect"] {
 		fmt.Println("tmux-resurrect: paste this BELOW the tmux-resurrect/tpm configuration, then reload tmux:")
 		fmt.Println()
 		fmt.Print(install.TmuxResurrectSnippet(bin))
 	}
+	return rc
+}
+
+// removeHooks undoes what install wrote for the agents and names the rest, which is the user's to
+// delete: flok never edits a tmux.conf, and the config and the state may be wanted again.
+func removeHooks(claude, copilot bool) int {
+	rc := 0
+	say := func(what, path string, removed bool, err error) {
+		switch {
+		case err != nil:
+			fmt.Fprintf(os.Stderr, "%s: %v\n", what, err)
+			rc = 1
+		case removed:
+			fmt.Printf("%s: removed from %s\n", what, path)
+		default:
+			fmt.Printf("%s: none of flok's in %s\n", what, path)
+		}
+	}
+	if claude {
+		removed, err := install.RemoveClaude(claudeSettingsPath())
+		say("claude hooks", claudeSettingsPath(), removed, err)
+	}
+	if copilot {
+		removed, err := install.RemoveCopilot(copilotHooksPath())
+		say("copilot hooks", copilotHooksPath(), removed, err)
+	}
+	if conf := install.FindTmuxConf(); conf != "" {
+		if lines := install.TmuxConfLines(conf); len(lines) > 0 {
+			fmt.Printf("tmux.conf: delete these lines of %s yourself, then reload it:\n", conf)
+			for _, l := range lines {
+				fmt.Println("  " + l)
+			}
+		}
+	}
+	fmt.Printf("left in place: %s and %s; `flok down` ends a flok that still runs and gives tmux its keys back\n", config.ConfigFile(), config.StateDir())
 	return rc
 }

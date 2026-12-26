@@ -4,7 +4,6 @@ package bar
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -65,28 +64,6 @@ func attention(a snapshot.Agent) bool {
 
 // KeepAwakeSign follows the state glyph while `flok keep-awake` keeps the Mac awake.
 const KeepAwakeSign = "⚡"
-
-// Title is the text next to the icon: idle "○", an animation frame while working, then ⚡ while
-// keep-awake is on and a badge "● N" for pending agents. "–" when flok is not running.
-func Title(s snapshot.Snapshot, f snapshot.Freshness, frame int, o Options) string {
-	if f != snapshot.Fresh {
-		return "–"
-	}
-	glyph := "○"
-	if Working(s) {
-		glyph = "◐"
-		if o.Animate {
-			glyph = Frames[((frame%len(Frames))+len(Frames))%len(Frames)]
-		}
-	}
-	if s.KeepAwake {
-		glyph += " " + KeepAwakeSign
-	}
-	if n := Pending(s); o.Badge && n > 0 {
-		return fmt.Sprintf("%s ● %d", glyph, n)
-	}
-	return glyph
-}
 
 // Header is the disabled first line of the dropdown.
 func Header(s snapshot.Snapshot, f snapshot.Freshness) string {
@@ -189,37 +166,11 @@ func HostRows(s snapshot.Snapshot) []HostRow {
 	return rows
 }
 
-func priority(a snapshot.Agent) int {
-	switch {
-	case a.State == agent.Blocked:
-		return 0
-	case a.State == agent.Done, a.Unseen > 0:
-		return 1
-	case a.State == agent.Working:
-		return 2
-	case a.State == agent.Paused:
-		return 3
-	case a.State == agent.Idle:
-		return 4
-	}
-	return 5
-}
-
-// Rows lists agents in attention order, at most max (0 = all).
+// Rows lists agents in the snapshot's order, which is the sidebar's, so a number or a place means
+// the same agent everywhere; at most max (0 = all), and More says what was left out.
 func Rows(s snapshot.Snapshot, now time.Time, max int) []Row {
-	agents := append([]snapshot.Agent(nil), s.Agents...)
-	sort.SliceStable(agents, func(i, j int) bool {
-		pi, pj := priority(agents[i]), priority(agents[j])
-		if pi != pj {
-			return pi < pj
-		}
-		if pi <= 1 && !agents[i].StateSince.Equal(agents[j].StateSince) {
-			return agents[i].StateSince.After(agents[j].StateSince)
-		}
-		return agents[i].Name < agents[j].Name
-	})
 	var rows []Row
-	for _, a := range agents {
+	for _, a := range s.Agents {
 		if max > 0 && len(rows) >= max {
 			break
 		}
@@ -233,9 +184,105 @@ func Rows(s snapshot.Snapshot, now time.Time, max int) []Row {
 		if a.Host != "" {
 			label += " @" + a.Host
 		}
-		rows = append(rows, Row{PaneID: agent.PaneRef{Host: a.Host, ID: a.PaneID}.String(), Label: label, Detail: detail(a, now), Attention: attention(a), State: a.State})
+		d := detail(a, now)
+		if lost(s, a.Host) {
+			d += " · lost"
+		}
+		rows = append(rows, Row{PaneID: agent.PaneRef{Host: a.Host, ID: a.PaneID}.String(), Label: label, Detail: d, Attention: attention(a), State: a.State})
 	}
 	return rows
+}
+
+// lost says whether an agent's host is not reachable right now: what the snapshot still holds of
+// it is the last that was heard.
+func lost(s snapshot.Snapshot, host string) bool {
+	if host == "" {
+		return false
+	}
+	for _, h := range s.Hosts {
+		if h.Name == host {
+			return h.State != "connected" && h.State != "stale"
+		}
+	}
+	return false
+}
+
+// MoreAgents is the line under a list that shows only the first shown agents, with how many of
+// the hidden ones wait on the user; "" when all are shown.
+func MoreAgents(s snapshot.Snapshot, shown int) string {
+	if len(s.Agents) <= shown {
+		return ""
+	}
+	waiting := 0
+	for _, a := range s.Agents[shown:] {
+		if attention(a) {
+			waiting++
+		}
+	}
+	return more(len(s.Agents)-shown, waiting)
+}
+
+// MoreHosts is the same for the servers block.
+func MoreHosts(rows []HostRow, shown int) string {
+	if len(rows) <= shown {
+		return ""
+	}
+	waiting := 0
+	for _, r := range rows[shown:] {
+		if r.Attention {
+			waiting++
+		}
+	}
+	return more(len(rows)-shown, waiting)
+}
+
+func more(n, waiting int) string {
+	line := fmt.Sprintf("+%d more", n)
+	if waiting > 0 {
+		line += fmt.Sprintf(" · %d waiting", waiting)
+	}
+	return line
+}
+
+// Failure is the header's line after a click whose command failed: the first line it wrote to
+// stderr without the leading "flok:", or its exit when it said nothing.
+func Failure(stderr string, err error) string {
+	msg := ""
+	for _, l := range strings.Split(stderr, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			msg = strings.TrimPrefix(l, "flok: ")
+			break
+		}
+	}
+	if msg == "" {
+		msg = err.Error()
+	}
+	if r := []rune(msg); len(r) > 80 { // the menu grows as wide as its widest row
+		msg = string(r[:79]) + "…"
+	}
+	return "⚠ " + msg
+}
+
+// Spoken is what a screen reader says for the status item, whose title is only glyphs.
+func Spoken(s snapshot.Snapshot, f snapshot.Freshness) string {
+	if f != snapshot.Fresh {
+		return Header(s, f)
+	}
+	line := "flok, "
+	switch p := Pending(s); {
+	case p == 1:
+		line += "1 agent waiting for you"
+	case p > 1:
+		line += fmt.Sprintf("%d agents waiting for you", p)
+	case Working(s):
+		line += "agents working"
+	default:
+		line += "all agents idle"
+	}
+	if s.KeepAwake {
+		line += ", keeping the Mac awake"
+	}
+	return line
 }
 
 func detail(a snapshot.Agent, now time.Time) string {

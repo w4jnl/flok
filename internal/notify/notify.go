@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/w4jnl/flok/internal/tmux"
 )
 
 type Sounder interface {
@@ -73,7 +75,7 @@ func (p Player) argv(file string) []string {
 		vol = 0.6
 	}
 	if cmd := strings.TrimSpace(p.Command); cmd != "" {
-		cmd = strings.NewReplacer("{file}", shellQuote(file), "{volume}", fmt.Sprintf("%.2f", vol)).Replace(cmd)
+		cmd = strings.NewReplacer("{file}", tmux.ShellQuote(file), "{volume}", fmt.Sprintf("%.2f", vol)).Replace(cmd)
 		return []string{"/bin/sh", "-c", cmd}
 	}
 	if name := Detect(p.look); name != "" {
@@ -81,8 +83,6 @@ func (p Player) argv(file string) []string {
 	}
 	return nil
 }
-
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func (p Player) Play(kind string) error {
 	file := p.Files[kind]

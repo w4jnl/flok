@@ -173,16 +173,12 @@ func validSessionID(id string) bool {
 func resumeCommand(kind, sessionID string) string {
 	switch kind {
 	case "claude":
-		return "claude --resume " + shellQuote(sessionID)
+		return "claude --resume " + tmux.ShellQuote(sessionID)
 	case "copilot":
-		return "copilot --resume=" + shellQuote(sessionID)
+		return "copilot --resume=" + tmux.ShellQuote(sessionID)
 	default:
 		return ""
 	}
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) error {

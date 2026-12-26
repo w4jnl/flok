@@ -33,7 +33,8 @@ example and `CLAUDE.md` explains their isolated tmux setup and coverage.
   developer/architecture guide, while `README.md` describes user-visible
   behavior, configuration, keys, and requirements.
 - Preserve the outer/inner tmux boundary. The outer server hosts the sidebar;
-  the inner server remains user-owned and must not be modified by the sidebar.
+  the inner server stays the user's: never touch its configuration files, and
+  undo every runtime change (the keys flok binds, `FLOK_OUTER_SOCKET`) at the end.
 - Keep state semantics synchronized across `internal/state` and
   `internal/merge`; the relevant tests construct their inputs directly and
   should be updated with behavior changes.

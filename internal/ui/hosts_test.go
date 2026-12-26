@@ -424,7 +424,7 @@ func TestRecoverRestartsAKilledLocalLoop(t *testing.T) {
 	if !ok || msg.err != nil || msg.pane != "%9" {
 		t.Fatalf("recover: %+v", msg)
 	}
-	if c := o.ran("split-window"); c == nil || c[len(c)-1] != "env FLOK_OUTER=1 '/x/flok' _attach-loop" {
+	if c := o.ran("split-window"); c == nil || c[len(c)-1] != "env FLOK_OUTER=1 /x/flok _attach-loop" {
 		t.Fatalf("new loop: %q", c)
 	}
 	if c := o.ran("respawn-pane"); c == nil || c[len(c)-1] != launcher.SidebarCommand("/x/flok", "%9") {
@@ -434,7 +434,7 @@ func TestRecoverRestartsAKilledLocalLoop(t *testing.T) {
 		t.Fatalf("runtime: %+v", rt)
 	}
 
-	o = &outerStub{panes: sidebarOnly + `%0 @2 "env FLOK_OUTER=1 '/x/flok' _attach-loop"` + "\n"}
+	o = &outerStub{panes: sidebarOnly + `%0 @2 "env FLOK_OUTER=1 /x/flok _attach-loop"` + "\n"}
 	m.d.Outer = o
 	if msg, _ := m.recoverCmd("")().(frontMsg); msg.pane != "%0" {
 		t.Fatalf("rejoin: %+v", msg)

@@ -28,19 +28,19 @@ expect "window records untouched" '^window	Alpha	'"$WIN"'	:agent	1	:\*	layout	:$
 # the registry alone is enough: hooks that never fired no longer lose the pane
 registry '[{"pid":'"$APID"',"kind":"interactive","sessionId":"reg-1111","status":"idle","startedAt":1}]'
 mk_save; "$BIN" resurrect save "$SAVE"
-expect "registry session id becomes claude --resume" "	claude	:claude --resume 'reg-1111'$" "$(agent_line)"
+expect "registry session id becomes claude --resume" "	claude	:claude --resume reg-1111$" "$(agent_line)"
 expect "resurrect.log removed when nothing was skipped" '^0$' "$(ls "$T/state" | grep -cx resurrect.log || true)"
 
 # a hook record alone is enough too
 registry '[]'
 hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"hook-2222","cwd":"'"$R"'"}'
 mk_save; "$BIN" resurrect save "$SAVE"
-expect "hook session id becomes claude --resume" "	claude	:claude --resume 'hook-2222'$" "$(agent_line)"
+expect "hook session id becomes claude --resume" "	claude	:claude --resume hook-2222$" "$(agent_line)"
 
 # both: the registry describes the live process and wins over the (possibly stale) hook record
 registry '[{"pid":'"$APID"',"kind":"interactive","sessionId":"reg-3333","status":"busy","startedAt":2}]'
 mk_save; "$BIN" resurrect save "$SAVE"
-expect "registry wins over the hook record" "	claude	:claude --resume 'reg-3333'$" "$(agent_line)"
+expect "registry wins over the hook record" "	claude	:claude --resume reg-3333$" "$(agent_line)"
 
 # Copilot CLI sends sessionStart with the first prompt, so a session resumed and not yet
 # prompted has no hook record; the session lock of the running process names it
@@ -60,7 +60,7 @@ expect "... and resurrect.log says why" "$COP copilot: no hook record and no Cop
 mkdir -p "$COPILOT_HOME/session-state/lock-4444" && printf '%s\n' "$CPID" > "$COPILOT_HOME/session-state/lock-4444/inuse.$CPID.lock"
 mkdir -p "$COPILOT_HOME/session-state/dead-5555" && printf '1\n' > "$COPILOT_HOME/session-state/dead-5555/inuse.999999.lock"
 mk_cop_save; "$BIN" resurrect save "$SAVE"
-expect "the session lock becomes copilot --resume" "	copilot	:copilot --resume='lock-4444'$" "$(cop_line)"
+expect "the session lock becomes copilot --resume" "	copilot	:copilot --resume=lock-4444$" "$(cop_line)"
 
 # a malformed file is left alone and reported
 printf 'pane\ttoo\tshort\n' > "$SAVE"
@@ -76,7 +76,7 @@ rc=0; out=$(HOME=$H XDG_CONFIG_HOME=$H/.config "$BIN" install --tmux-conf 2>&1 <
 expect "install --tmux-conf writes a starter: $out" '^0$' "$rc"
 if tmux_at_least 3 1; then CONF=$H/.config/tmux/tmux.conf; PLUG=$H/.config/tmux/plugins; else CONF=$H/.tmux.conf; PLUG=$H/.tmux/plugins; fi
 expect "... at the path this tmux version reads" 'prefix C-a' "$(cat "$CONF" 2>/dev/null)"
-expect "... with the resurrect hook naming this flok" "'$BIN' resurrect save" "$(cat "$CONF")"
+expect "... with the resurrect hook naming this flok" "$BIN resurrect save" "$(cat "$CONF")"
 mkdir -p "$PLUG/tpm" && printf '#!/bin/sh\nexit 0\n' > "$PLUG/tpm/tpm" && chmod +x "$PLUG/tpm/tpm"
 HOME=$H tmux -L e2e-conf -f "$CONF" new-session -d -s t -x 120 -y 30
 expect "the starter loads: the prefix is C-a" '^C-a$' "$(HOME=$H tmux -L e2e-conf display -p -t t '#{prefix}')"

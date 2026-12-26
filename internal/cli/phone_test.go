@@ -314,8 +314,7 @@ func TestCodeScreen(t *testing.T) {
 		t.Fatalf("--yes accepts at once: %+v", out)
 	}
 	j.accept = func() (string, error) { return "", errors.New("the relay said no") }
-	mdl, _ = js.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	mdl, cmd = j.Update(codeTickMsg(time.Now()))
+	mdl, _ = j.Update(codeTickMsg(time.Now()))
 	mdl, cmd = mdl.(codeScreen).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if out := mdl.(codeScreen); out.step != stepFailed || out.outcome != "the relay said no" || !quits(cmd) {
 		t.Fatalf("a refused accept: %+v", out)

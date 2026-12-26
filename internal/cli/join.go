@@ -18,6 +18,7 @@ import (
 	"github.com/w4jnl/flok/internal/qr"
 	"github.com/w4jnl/flok/internal/snapshot"
 	"github.com/w4jnl/flok/internal/state"
+	"github.com/w4jnl/flok/internal/tmux"
 )
 
 const linkOpsUsage = `usage: flok link join <relay> [--name <name>] [--yes] [--open] [--json]
@@ -152,7 +153,7 @@ func (c linkOps) join(args []string) int {
 		return c.fail(fmt.Errorf("%q is not a relay address flok can use (https://flok.example.net)", relay))
 	}
 	if open {
-		return openCodePopup(c.relayCmd, "link join "+shellQuote(relay)+" --wait", " flok link join ", "flok-link-join")
+		return openCodePopup(c.relayCmd, "link join "+tmux.ShellQuote(relay)+" --wait", " flok link join ", "flok-link-join")
 	}
 	if name == "" {
 		name = c.cfg.InstanceName()
