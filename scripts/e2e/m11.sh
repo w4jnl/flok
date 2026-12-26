@@ -175,11 +175,15 @@ expect "the log holds no typed text" '^0$' "$(grep -c '"y"' "$T/state/events.log
 # dir and typed as its path (what an image for Claude Code looks like); the relay tells the app
 # what the instance takes, and refuses what it does not
 expect "the relay lists what the instance takes" '"features":\["answer","screen","long-text","files","phone","enroll","form","feed","expect"\]' "$(GET /api/instances)"
-expect "a long reply with newlines is taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","text":"first long line\nsecond long line","keys":["Enter"]}')"
+expect "a text with Enter is not typed into a permission prompt" 'waits for a permission' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","text":"no, use staging","keys":["Enter"]}')"
+expect "an approval of an earlier prompt is refused" 'that prompt is gone' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","keys":["Enter"],"expect":{"state":"blocked","reason":"permission:Bash","since":"2026-01-01T00:00:00Z"}}')"
+expect "neither reached the pane" '^0$' "$(IN capture-pane -p -t "$AGENT" | grep -c staging || true)"
+# force: the user was asked, the prompt stands in for any agent here
+expect "a long reply with newlines is taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","force":true,"text":"first long line\nsecond long line","keys":["Enter"]}')"
 expect_soon "the pane shows both lines" '^first long line *$' IN capture-pane -p -J -t "$AGENT"
 expect "… the second as well" '^second long line *$' "$(IN capture-pane -p -J -t "$AGENT")"
 PNG=$(printf '\211PNG\r\n\032\n' | base64 | tr -d '\n')
-expect "two screenshots are taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","text":"look","keys":["Enter"],"files":[{"name":"Screen Shot.png","data":"'"$PNG"'"},{"name":"second.png","data":"'"$PNG"'"}]}')"
+expect "two screenshots are taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","force":true,"text":"look","keys":["Enter"],"files":[{"name":"Screen Shot.png","data":"'"$PNG"'"},{"name":"second.png","data":"'"$PNG"'"}]}')"
 expect_soon "… saved under the state dir with safe names" '[0-9]{8}-[0-9]{6}-Screen_Shot\.png' ls "$T/state/attach"
 expect "… the second as well" '[0-9]{8}-[0-9]{6}-second\.png' "$(ls "$T/state/attach")"
 ATT=$(ls "$T/state/attach"/*-Screen_Shot.png | head -1); ATT2=$(ls "$T/state/attach"/*-second.png | head -1)
