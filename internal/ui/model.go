@@ -87,6 +87,7 @@ type Model struct {
 	confirmRemove string              // host `x` asked to remove; the next key answers (y removes)
 	notesFailed   map[string]bool     // host/session whose import into nt failed and was logged
 	names         map[string]string   // row names chosen with n, by pane ref (state.NamesFile)
+	nameServers   map[string]string   // per host ("" = local) the tmux server the names were last tied to
 	renaming      bool                // the "name:" prompt is open for renameKey
 	renameKey     string
 	renameText    string
@@ -153,7 +154,7 @@ func New(d Deps) Model {
 	}
 	dark := d.Cfg.Theme.IsDark(themeRec)
 	m := Model{d: d, dark: dark, themeRec: themeRec, theme: NewTheme(d.Cfg.Theme.Resolve(dark)), clientTTY: d.ClientTTY, vc: &viewCache{},
-		remotes: map[string]hostView{}, names: map[string]string{}}
+		remotes: map[string]hostView{}, names: map[string]string{}, nameServers: map[string]string{}}
 	if d.Store != nil {
 		m.names = d.Store.LoadNames()
 	}
@@ -661,15 +662,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.runRequest(r))
 		}
 		return m, batch(cmds...)
-	case registryTickMsg:
-		return m, tea.Batch(m.pollRegistryIfDue(), m.registryTick())
 	case registryMsg:
 		if m.p.ApplyRegistry(msg) {
 			return m, m.rebuild(false)
 		}
 		return m, nil
-	case screenTickMsg:
-		return m, tea.Batch(m.pollScreen(), m.screenTick())
 	case screenMsg:
 		if !m.p.ApplyScreen(msg) { // nothing was evaluated: not a sample
 			return m, nil
@@ -973,12 +970,27 @@ func (m *Model) setName(key, name string) tea.Cmd {
 	if store == nil {
 		return nil
 	}
+	server := ""
+	if pr, err := agent.ParsePaneRef(key); err == nil {
+		server = m.nameServers[pr.Host]
+	}
 	return func() tea.Msg {
-		if err := store.SetName(key, name); err != nil {
+		if err := store.SetName(key, name, server); err != nil {
 			return hostToggleMsg{err}
 		}
 		return nil
 	}
+}
+
+// tieNames drops a server's chosen names when it is another tmux server than the one they were
+// given on: its pane ids started over, so a name would land on a stranger. The file is read
+// only when the server changed.
+func (m *Model) tieNames(host, server string) {
+	if server == "" || m.nameServers[host] == server || m.d.Store == nil {
+		return
+	}
+	m.nameServers[host] = server
+	m.names = m.d.Store.TieNames(host, server)
 }
 
 // applyNames puts the chosen names on the federated agents (a copy: the slices may be the

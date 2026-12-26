@@ -37,6 +37,7 @@ type ClientInfo struct {
 type Snapshot struct {
 	Request   string // value of the @flok-request user option, "" when unset
 	ServerPID int    // the tmux server's pid: a change means the server was restarted (bindings are gone)
+	Started   int64  // when that server started (unix seconds); 0 from a tmux that does not say
 	Sessions  []Session
 	Panes     []Pane
 	Clients   []ClientInfo
@@ -45,7 +46,7 @@ type Snapshot struct {
 
 var (
 	sessionFmt = "S" + sep + strings.Join([]string{"#{session_id}", "#{session_name}", "#{session_path}",
-		"#{session_attached}", "#{session_windows}", "#{session_activity}", "#{session_created}", "#{pid}"}, sep)
+		"#{session_attached}", "#{session_windows}", "#{session_activity}", "#{session_created}", "#{pid}", "#{start_time}"}, sep)
 	paneFmt = "P" + sep + strings.Join([]string{"#{pane_id}", "#{session_id}", "#{session_name}", "#{window_id}",
 		"#{window_index}", "#{pane_index}", "#{window_active}", "#{pane_active}", "#{pane_current_command}",
 		"#{pane_current_path}", "#{pane_tty}", "#{pane_pid}", "#{pane_dead}", "#{pane_pb_state}", "#{pane_pb_progress}", "#{pane_in_mode}", "#{pane_title}"}, sep)
@@ -147,6 +148,9 @@ func ParseSnapshot(out string) Snapshot {
 				Windows: atoi(f[5]), Activity: atoi64(f[6]), Created: atoi64(f[7])})
 			if len(f) > 8 && s.ServerPID == 0 {
 				s.ServerPID = atoi(f[8])
+				if len(f) > 9 {
+					s.Started = atoi64(f[9])
+				}
 			}
 		case "P":
 			if len(f) < 18 {
@@ -165,6 +169,16 @@ func ParseSnapshot(out string) Snapshot {
 		}
 	}
 	return s
+}
+
+// ServerID names the tmux server the snapshot came from: pane ids are only unique within one
+// server's life, so anything kept by pane id across restarts is tied to it. The start time is
+// part of it because pids come round again. "" when the server did not say.
+func (s Snapshot) ServerID() string {
+	if s.ServerPID == 0 {
+		return ""
+	}
+	return strconv.Itoa(s.ServerPID) + "." + strconv.FormatInt(s.Started, 10)
 }
 
 // ActivePane returns the active pane of the active window of a session.

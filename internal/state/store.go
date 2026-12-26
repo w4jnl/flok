@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -14,7 +15,10 @@ import (
 
 // Store keeps hook-owned agent records (agents/), seen marks (seen/) and an event log
 // under one directory. Writes are atomic (temp + rename) and serialized per pane with flock.
-type Store struct{ Dir string }
+type Store struct {
+	Dir     string
+	namesMu sync.Mutex // names.json is read, changed and written from two goroutines of the sidebar
+}
 
 func New(dir string) *Store {
 	_ = os.MkdirAll(filepath.Join(dir, "agents"), 0o755)
@@ -83,13 +87,6 @@ func writeJSON(path string, v any) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
-}
-
-// Delete removes a pane's record and seen mark.
-func (s *Store) Delete(pane string) {
-	_ = os.Remove(s.agentPath(pane))
-	_ = os.Remove(s.agentPath(pane) + ".lock")
-	_ = os.Remove(s.seenPath(pane))
 }
 
 // DeleteAgentIfUnchanged removes a stale record only if no hook has updated it since the
@@ -268,31 +265,113 @@ func (s *Store) AppendEvent(v any) {
 }
 
 // NamesFile holds the row names chosen in the sidebar (n on an agent row), keyed by pane ref
-// ("%12", "beta:%12"): a name sticks to that pane across the agent's sessions in it.
+// ("%12", "beta:%12"): a name sticks to that pane across the agent's sessions in it. Pane ids
+// start over with the tmux server, so the file also says which server each host's names belong
+// to, under "@" for the local one and "@beta" for a host (no pane ref starts with an "@"; the
+// file stays the flat map older floks read).
 const NamesFile = "names.json"
 
 // LoadNames returns the chosen names; none when the file is absent or unreadable.
 func (s *Store) LoadNames() map[string]string {
-	out := map[string]string{}
-	if data, err := os.ReadFile(filepath.Join(s.Dir, NamesFile)); err == nil {
-		_ = json.Unmarshal(data, &out)
-	}
-	return out
+	s.namesMu.Lock()
+	defer s.namesMu.Unlock()
+	return onlyNames(s.readNames())
 }
 
-// SetName records a name for a pane ref; "" forgets it (the row shows its directory again).
-func (s *Store) SetName(key, name string) error {
-	names := s.LoadNames()
+// SetName records a name for a pane ref on the given tmux server ("" when that is not known);
+// an empty name forgets it (the row shows its directory again).
+func (s *Store) SetName(key, name, server string) error {
+	s.namesMu.Lock()
+	defer s.namesMu.Unlock()
+	names := s.readNames()
 	if name == "" {
 		delete(names, key)
 	} else {
 		names[key] = name
+		if server != "" {
+			names[serverKey(key)] = server
+		}
 	}
+	return s.writeNames(names)
+}
+
+// TieNames drops the names of a host ("" = local) that were given to another tmux server than
+// the one it runs now, and returns the names that hold. A file from before names knew their
+// server takes the running one for theirs.
+func (s *Store) TieNames(host, server string) map[string]string {
+	s.namesMu.Lock()
+	defer s.namesMu.Unlock()
+	names := s.readNames()
+	have, had := names["@"+host], len(names)
+	if server == "" || have == server {
+		return onlyNames(names)
+	}
+	of := 0
+	for key := range names {
+		if key[0] == '@' || serverKey(key) != "@"+host {
+			continue
+		}
+		if of++; have != "" {
+			delete(names, key)
+		}
+	}
+	if of > 0 && have == "" {
+		names["@"+host] = server
+		_ = s.writeNames(names)
+	} else if len(names) != had {
+		_ = s.writeNames(names)
+	}
+	return onlyNames(names)
+}
+
+// serverKey is where the file keeps the server of a pane ref's host.
+func serverKey(ref string) string {
+	host, _, ok := strings.Cut(ref, ":")
+	if !ok {
+		host = ""
+	}
+	return "@" + host
+}
+
+func onlyNames(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		if k != "" && k[0] != '@' {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func (s *Store) readNames() map[string]string {
+	out := map[string]string{}
+	if data, err := os.ReadFile(filepath.Join(s.Dir, NamesFile)); err == nil {
+		_ = json.Unmarshal(data, &out)
+	}
+	delete(out, "")
+	return out
+}
+
+// writeNames saves the file without the servers no name refers to, or removes it when no name
+// is left.
+func (s *Store) writeNames(names map[string]string) error {
+	used := map[string]bool{}
+	for k := range names {
+		if k[0] != '@' {
+			used[serverKey(k)] = true
+		}
+	}
+	for k := range names {
+		if k[0] == '@' && !used[k] {
+			delete(names, k)
+		}
+	}
+	path := filepath.Join(s.Dir, NamesFile)
 	if len(names) == 0 {
-		if err := os.Remove(filepath.Join(s.Dir, NamesFile)); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
 	}
-	return writeJSON(filepath.Join(s.Dir, NamesFile), names)
+	return writeJSON(path, names)
 }

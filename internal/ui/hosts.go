@@ -246,8 +246,10 @@ func (m Model) syncVisible() {
 // (published), m.snap what the panels render, with the sessions of the front host only.
 func (m *Model) refederate() {
 	var remotes []merge.HostSnapshot
+	m.tieNames("", m.local.Server)
 	for _, h := range m.hostList {
 		if v, ok := m.remotes[h.Name]; ok && v.hasSnap {
+			m.tieNames(h.Name, v.snap.Server)
 			remotes = append(remotes, merge.HostSnapshot{Host: h.Name, Snap: v.snap})
 		}
 	}

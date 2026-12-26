@@ -147,6 +147,7 @@ type Snapshot struct {
 	Focus    Focus         `json:"focus"`
 	Unseen   int           `json:"unseen"`
 	Warnings []string      `json:"warnings,omitempty"`
+	Server   string        `json:"server,omitempty"` // the tmux server's identity: names given to its panes end with it
 	TakenAt  time.Time     `json:"taken_at"`
 }
 
@@ -185,7 +186,7 @@ type Goto struct {
 
 // FromMerge converts the host's merge for the wire.
 func FromMerge(s merge.Snapshot) Snapshot {
-	out := Snapshot{Agents: s.Agents, Unseen: s.Unseen, Warnings: s.Warnings, TakenAt: s.TakenAt,
+	out := Snapshot{Agents: s.Agents, Unseen: s.Unseen, Warnings: s.Warnings, Server: s.Server, TakenAt: s.TakenAt,
 		Focus: Focus{ClientTTY: s.Focus.ClientTTY, SessionID: s.Focus.SessionID, SessionName: s.Focus.SessionName,
 			WindowID: s.Focus.WindowID, PaneID: s.Focus.PaneID, Found: s.Focus.Found}}
 	for _, sp := range s.Spaces {
@@ -204,7 +205,7 @@ func (s Snapshot) ToMerge() merge.Snapshot {
 			agents[i].State = agent.Paused
 		}
 	}
-	out := merge.Snapshot{Agents: agents, Unseen: s.Unseen, Warnings: s.Warnings, TakenAt: s.TakenAt,
+	out := merge.Snapshot{Agents: agents, Unseen: s.Unseen, Warnings: s.Warnings, Server: s.Server, TakenAt: s.TakenAt,
 		Focus: merge.Focus{ClientTTY: s.Focus.ClientTTY, SessionID: s.Focus.SessionID, SessionName: s.Focus.SessionName,
 			WindowID: s.Focus.WindowID, PaneID: s.Focus.PaneID, Found: s.Focus.Found}}
 	for _, sp := range s.Spaces {

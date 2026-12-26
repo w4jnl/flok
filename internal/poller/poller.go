@@ -180,9 +180,6 @@ func (p *Poller) Snap() merge.Snapshot { return p.snap }
 // Changes signals a hook record, seen mark or marker change on disk; nil without a store.
 func (p *Poller) Changes() <-chan struct{} { return p.changes }
 
-// HasTmuxData reports whether a poll has happened, i.e. Rebuild can work from the cache.
-func (p *Poller) HasTmuxData() bool { return p.lastRaw != "" }
-
 // LastFP is the fingerprint of the inputs of the last merge.
 func (p *Poller) LastFP() uint64 { return p.lastFP }
 
@@ -528,10 +525,15 @@ func RunLoop(ctx context.Context, p *Poller, onChange func(merge.Snapshot), cmds
 			}
 			return
 		}
+		// While the poll fails the cached tmux data is of a server that may be gone: a rebuild
+		// keeps the pipeline current but announces nothing, and the poll that works again always
+		// does, even when nothing else changed, so the other side knows the view is live.
+		down := p.PollError() != nil
 		if !msg.Rebuilt {
 			p.setPollErr(nil)
+			force, down = force || down, false
 		}
-		if p.ApplySnapshot(msg, force) && onChange != nil {
+		if p.ApplySnapshot(msg, force) && onChange != nil && !down {
 			onChange(p.snap)
 		}
 	}

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"errors"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -96,5 +95,3 @@ func (m Model) frontCmd(host string) tea.Cmd {
 		return nil
 	})
 }
-
-var errNoSidebar = errors.New("the sidebar is not running (flok up)")
