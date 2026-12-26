@@ -147,6 +147,9 @@ func runDoctor(cfg config.Config) int {
 	if _, err := os.Stat(filepath.Dir(filepath.Dir(copilotHooksPath()))); err == nil {
 		if _, err := os.Stat(copilotHooksPath()); err == nil {
 			add("ok", "Copilot CLI hooks installed (%s)", copilotHooksPath())
+			if install.CopilotFailsClosed(copilotHooksPath()) {
+				add("warn", "Copilot CLI hooks would refuse every tool if flok were removed (run `flok install --copilot` for the safe form)")
+			}
 			for _, hookBin := range install.CopilotHookBinaries(copilotHooksPath()) {
 				if !fileExists(hookBin) {
 					add("fail", "Copilot CLI hooks call %s, which does not exist: no hook fires (run `%s install --copilot`)", hookBin, bin)

@@ -123,8 +123,9 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   Before iOS 26 it is Apple's speech recognition.
 - **The share sheet**: *flok* is among the apps when you share screenshots, photos, a PDF,
   text or a link; pick the agent, add a few words, send.
-- **Pushes**, one per agent that needs you, worded like the sidebar: the agent as the title,
-  `home · api` under it, `● needs you: perm:Bash` (for a question, the question itself:
+- **Pushes**, one per agent that needs you, in plain words: the agent as the title,
+  `home · api` under it, `● wants to run Bash`, `● wants to use Edit` or, when the tool is not
+  known, `● needs a permission` (for a question, the question itself:
   `● needs you: Fruit: Which fruits do you like?`), flok's own sounds and a state tile.
   Permission prompts carry **Approve** (Enter on the highlighted choice) and **Deny** (Escape)
   for the Lock Screen, every push **Reply…** (the system's text field with the keyboard's

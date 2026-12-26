@@ -3,11 +3,14 @@
 package install
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,23 +27,105 @@ const claudeMarker = " hook claude"
 
 const legacyCopilotFile = "tmux-herdr.json"
 
-func ClaudeCommand(bin string) string { return bin + " hook claude" }
+func ClaudeCommand(bin string) string { return tmux.ShellQuote(bin) + claudeMarker }
+
+// ours says whether a hook command is flok's: the program in front of marker is called flok (or
+// tmux-herdr, its name before the rename), wherever it lives. A wrapper of the user's that happens
+// to end in "hook claude" is not.
+func ours(command, marker string) bool {
+	bin := hookBinary(command, marker)
+	return bin != "" && (filepath.Base(bin) == "flok" || filepath.Base(bin) == "tmux-herdr")
+}
+
+// hookBinary is the program in front of marker, "" without one.
+func hookBinary(command, marker string) string {
+	i := strings.Index(command, marker)
+	if i <= 0 {
+		return ""
+	}
+	return strings.Trim(command[:i], `'" `)
+}
+
+// readSettings parses a settings file; a missing one is empty. Numbers keep their digits.
+func readSettings(path string) (settings map[string]any, data []byte, err error) {
+	settings = map[string]any{}
+	data, err = os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return settings, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&settings); err != nil {
+		return nil, nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, nil, fmt.Errorf("parse %s: text after the closing brace", path)
+	}
+	return settings, data, nil
+}
+
+// writeSettings replaces a settings file whole, or not at all: first a timestamped backup of old
+// (nil = there was no file), then a temp file that is renamed over it, so a full disk or a crash
+// never leaves the user's settings cut short. A symlink (settings kept in a dotfiles repository)
+// stays one, and the file keeps its mode.
+func writeSettings(path string, settings any, old []byte) error {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false) // "a && b" in somebody's hook stays readable
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(settings); err != nil {
+		return err
+	}
+	if old != nil {
+		if err := os.WriteFile(path+".bak-"+time.Now().Format("20060102-150405"), old, 0o600); err != nil {
+			return fmt.Errorf("backup, nothing changed: %w", err)
+		}
+	}
+	mode := os.FileMode(0o600)
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		if _, lerr := os.Lstat(path); lerr == nil { // a link to a file that is not there
+			return err
+		}
+		target = path
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+	} else if fi, err := os.Stat(target); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // gone already when the rename took it
+	_, err = tmp.Write(out.Bytes())
+	if err == nil {
+		err = tmp.Chmod(mode)
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), target)
+}
 
 // ClaudeSettings adds (or repairs) the flok hook entries in a Claude Code settings file.
 // Other hooks and settings are preserved; a timestamped backup is written when the file changes.
 func ClaudeSettings(path, bin string) (bool, error) {
-	settings := map[string]any{}
-	data, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(data, &settings); err != nil {
-			return false, fmt.Errorf("parse %s: %w", path, err)
-		}
-	case errors.Is(err, os.ErrNotExist):
-	default:
+	settings, data, err := readSettings(path)
+	if err != nil {
 		return false, err
 	}
-	hooks, _ := settings["hooks"].(map[string]any)
+	hooks, ok := settings["hooks"].(map[string]any)
+	if !ok && settings["hooks"] != nil {
+		return false, fmt.Errorf("%s: \"hooks\" is not an object, left alone", path)
+	}
 	if hooks == nil {
 		hooks = map[string]any{}
 	}
@@ -55,7 +140,7 @@ func ClaudeSettings(path, bin string) (bool, error) {
 			for _, hi := range inner {
 				h, _ := hi.(map[string]any)
 				cmd, _ := h["command"].(string)
-				if !strings.Contains(cmd, claudeMarker) {
+				if !ours(cmd, claudeMarker) && cmd != want {
 					continue
 				}
 				found = true
@@ -76,16 +161,100 @@ func ClaudeSettings(path, bin string) (bool, error) {
 		return false, nil
 	}
 	settings["hooks"] = hooks
-	if data != nil {
-		_ = os.WriteFile(path+".bak-"+time.Now().Format("20060102-150405"), data, 0o600)
-	}
-	out, err := json.MarshalIndent(settings, "", "  ")
+	return true, writeSettings(path, settings, data)
+}
+
+// RemoveClaude takes flok's hook entries out of a settings file, and what they leave empty;
+// everything else stays. False when there was nothing of flok's in it.
+func RemoveClaude(path string) (bool, error) {
+	settings, data, err := readSettings(path)
 	if err != nil {
 		return false, err
 	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	return true, os.WriteFile(path, append(out, '\n'), 0o600)
+	hooks, _ := settings["hooks"].(map[string]any)
+	changed := false
+	for event, v := range hooks { // any event: an older flok may have hooked others
+		list, _ := v.([]any)
+		var keep []any
+		took := false
+		for _, item := range list {
+			entry, _ := item.(map[string]any)
+			inner, _ := entry["hooks"].([]any)
+			var rest []any
+			for _, hi := range inner {
+				h, _ := hi.(map[string]any)
+				if cmd, _ := h["command"].(string); !ours(cmd, claudeMarker) {
+					rest = append(rest, hi)
+				}
+			}
+			if len(rest) == len(inner) {
+				keep = append(keep, item)
+				continue
+			}
+			took = true
+			if len(rest) > 0 {
+				entry["hooks"] = rest
+				keep = append(keep, entry)
+			}
+		}
+		if !took {
+			continue
+		}
+		changed = true
+		if len(keep) == 0 {
+			delete(hooks, event)
+		} else {
+			hooks[event] = keep
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	if len(hooks) == 0 {
+		delete(settings, "hooks")
+	}
+	return true, writeSettings(path, settings, data)
 }
+
+// RemoveCopilot deletes flok's own hook file, and the one from before the rename.
+func RemoveCopilot(path string) (bool, error) {
+	removed := false
+	for _, p := range []string{path, filepath.Join(filepath.Dir(path), legacyCopilotFile)} {
+		switch err := os.Remove(p); {
+		case err == nil:
+			removed = true
+		case !errors.Is(err, os.ErrNotExist):
+			return removed, err
+		}
+	}
+	return removed, nil
+}
+
+// TmuxConfLines lists what is flok's in a tmux.conf, as "<line>: <text>": the pasted blocks and
+// every other line that runs flok. For the user to delete: flok never edits a tmux.conf.
+func TmuxConfLines(path string) []string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	block := false
+	for i, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "# >>> flok") {
+			block = true
+		}
+		runs := !strings.HasPrefix(strings.TrimSpace(line), "#") && flokWord.MatchString(line)
+		if block || runs {
+			out = append(out, fmt.Sprintf("%d: %s", i+1, line))
+		}
+		if strings.HasPrefix(line, "# <<< flok") {
+			block = false
+		}
+	}
+	return out
+}
+
+var flokWord = regexp.MustCompile(`(^|[\s/'"])flok['"]?\s`)
 
 // ClaudeMissing lists events without a flok hook (for doctor).
 func ClaudeMissing(path string) []string {
@@ -108,7 +277,7 @@ func ClaudeMissing(path string) []string {
 		found := false
 		for _, entry := range settings.Hooks[event] {
 			for _, h := range entry.Hooks {
-				if strings.Contains(h.Command, claudeMarker) {
+				if ours(h.Command, claudeMarker) {
 					found = true
 				}
 			}
@@ -142,7 +311,9 @@ func ClaudeHookBinaries(path string) []string {
 	for _, event := range ClaudeEvents {
 		for _, entry := range settings.Hooks[event] {
 			for _, h := range entry.Hooks {
-				bins = appendBinary(bins, h.Command, claudeMarker)
+				if ours(h.Command, claudeMarker) {
+					bins = appendBinary(bins, h.Command, claudeMarker)
+				}
 			}
 		}
 	}
@@ -176,11 +347,10 @@ const copilotMarker = " hook copilot"
 
 // appendBinary adds the binary in front of marker to bins once.
 func appendBinary(bins []string, command, marker string) []string {
-	i := strings.Index(command, marker)
-	if i <= 0 {
+	bin := hookBinary(command, marker)
+	if bin == "" {
 		return bins
 	}
-	bin := command[:i]
 	for _, b := range bins {
 		if b == bin {
 			return bins
@@ -189,20 +359,34 @@ func appendBinary(bins []string, command, marker string) []string {
 	return append(bins, bin)
 }
 
+func copilotCommand(bin, event string) string {
+	return tmux.ShellQuote(bin) + copilotMarker + " --event " + event + " 2>/dev/null || true"
+}
+
+// CopilotFailsClosed says whether the installed Copilot hooks are from a flok that did not guard
+// against its own removal yet.
+func CopilotFailsClosed(path string) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && strings.Contains(string(data), copilotMarker) && !strings.Contains(string(data), "|| true")
+}
+
 // CopilotHooks writes ~/.copilot/hooks/flok.json. Copilot payloads carry no event name,
-// so each entry passes it explicitly. The hook prints nothing and exits 0 (preToolUse and
-// permissionRequest are fail-closed on non-zero exit).
+// so each entry passes it explicitly. The hook prints nothing and exits 0, and `|| true` says so for
+// a flok that is gone too: preToolUse and permissionRequest are fail-closed, so after an uninstall
+// a hook that is not found would refuse every tool.
 func CopilotHooks(path, bin string) (bool, error) {
 	hooks := map[string]any{}
 	for _, event := range CopilotEvents {
-		hooks[event] = []any{map[string]any{"type": "command", "bash": bin + " hook copilot --event " + event, "timeoutSec": 5}}
+		hooks[event] = []any{map[string]any{"type": "command", "bash": copilotCommand(bin, event), "timeoutSec": 5}}
 	}
-	doc := map[string]any{"version": 1, "hooks": hooks}
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(map[string]any{"version": 1, "hooks": hooks}); err != nil {
 		return false, err
 	}
-	out = append(out, '\n')
+	out := buf.Bytes()
 	// The file was called tmux-herdr.json before the rename; Copilot would run both.
 	if filepath.Base(path) != legacyCopilotFile {
 		_ = os.Remove(filepath.Join(filepath.Dir(path), legacyCopilotFile))

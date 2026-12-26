@@ -164,3 +164,23 @@ func TestLayoutCommandsSayWhenThereIsNoSidebar(t *testing.T) {
 		t.Errorf("down with nothing running: rc %d, %q", rc, errw)
 	}
 }
+
+func TestInstallRemove(t *testing.T) {
+	dir := isolate(t)
+	t.Setenv("PATH", dir)
+	settings := filepath.Join(dir, ".claude", "settings.json")
+	_ = os.MkdirAll(filepath.Dir(settings), 0o755)
+	_ = os.WriteFile(settings, []byte(`{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"/x/flok hook claude"}]}]}}`), 0o600)
+	_ = os.MkdirAll(filepath.Join(dir, ".config", "tmux"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, ".config", "tmux", "tmux.conf"), []byte("set -g mouse on\nbind o run-shell 'flok jump'\n"), 0o644)
+	rc, out, errw := run(t, "", "install", "--remove")
+	if rc != 0 || errw != "" || !strings.Contains(out, "claude hooks: removed from") || !strings.Contains(out, "2: bind o run-shell 'flok jump'") {
+		t.Fatalf("rc %d\n%s%s", rc, out, errw)
+	}
+	if data, _ := os.ReadFile(settings); strings.Contains(string(data), "hook") || !strings.Contains(string(data), `"model": "x"`) {
+		t.Fatalf("settings: %s", data)
+	}
+	if rc, _, errw := run(t, "", "install", "--remove", "--config"); rc != 2 || !strings.Contains(errw, "--config") {
+		t.Fatalf("--remove --config: %d %q", rc, errw)
+	}
+}
