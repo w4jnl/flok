@@ -10,6 +10,7 @@ import (
 	"io"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/w4jnl/flok/internal/agent"
@@ -37,24 +38,82 @@ type ServeDeps struct {
 	In        io.Reader
 	Out       io.Writer
 	Heartbeat time.Duration // resend the last snapshot after this much silence; 0 = 5 s
-	Debugf    func(string, ...any)
+	// SilentAfter ends the session when a local side that pings (every pingEvery) sends nothing
+	// for this long: its network went away and the ssh here has not noticed; 0 = 45 s.
+	SilentAfter time.Duration
+	Debugf      func(string, ...any)
 }
+
+// errSilent ends a session whose local side went quiet, so its lock is free for the next one.
+var errSilent = errors.New("the local side went silent")
+
+const silentAfter = 45 * time.Second
+
+// stampReader notes when bytes last arrived: a big frame on a slow link is not silence.
+type stampReader struct {
+	r    io.Reader
+	last atomic.Int64 // since start, monotonic: a clock change is not silence either
+	t0   time.Time
+}
+
+func (s *stampReader) Read(b []byte) (int, error) {
+	n, err := s.r.Read(b)
+	if n > 0 {
+		s.last.Store(int64(time.Since(s.t0)))
+	}
+	return n, err
+}
+
+func (s *stampReader) quiet() time.Duration { return time.Since(s.t0) - time.Duration(s.last.Load()) }
 
 // Serve is the remote end of a full-mode connection: hello, then the merged view whenever
 // it changes (or every Heartbeat), sound events, and answers to goto/seen/visible/ping.
-// It returns when In ends (the local side went away) or ctx is cancelled.
-func Serve(ctx context.Context, d ServeDeps) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+// It returns when In ends (the local side went away), when a local side that pings goes silent,
+// or when ctx is cancelled, also while a write to a dead connection blocks.
+func Serve(parent context.Context, d ServeDeps) (err error) {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	defer func() { // a write given up on is not the reason, what cancelled it is
+		switch {
+		case errors.Is(context.Cause(ctx), errSilent):
+			err = errSilent
+		case parent.Err() != nil:
+			err = nil
+		}
+	}()
 	debugf := func(string, ...any) {}
 	if d.Debugf != nil {
 		debugf = d.Debugf
 	}
-	var wmu sync.Mutex
+	// one goroutine writes, so that a caller can give up on a pipe nobody empties any more
+	type outFrame struct {
+		f   proto.Frame
+		res chan error
+	}
+	out := make(chan outFrame)
+	go func() {
+		for {
+			select {
+			case o := <-out:
+				o.res <- proto.Write(d.Out, o.f)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	write := func(f proto.Frame) error {
-		wmu.Lock()
-		defer wmu.Unlock()
-		return proto.Write(d.Out, f)
+		o := outFrame{f, make(chan error, 1)}
+		select {
+		case out <- o:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		select {
+		case err := <-o.res:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	if err := write(proto.Frame{Type: proto.TypeHello, Hello: &d.Hello}); err != nil {
 		return err
@@ -102,8 +161,30 @@ func Serve(ctx context.Context, d ServeDeps) error {
 
 	frames := make(chan proto.Frame, 16)
 	inDone := make(chan error, 1)
+	in := &stampReader{r: d.In, t0: time.Now()}
+	silent := d.SilentAfter
+	if silent <= 0 {
+		silent = silentAfter
+	}
+	watch := func() { // apart from the loop below, which may hang in a write
+		t := time.NewTicker(silent / 10)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				if in.quiet() > silent {
+					debugf("nothing from the local side for %s: leaving", silent)
+					cancel(errSilent)
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
 	go func() {
-		r := proto.NewReader(d.In)
+		pings := false
+		r := proto.NewReader(in)
 		r.Max = proto.MaxAnswerLine // an answer's files come as one frame (FeatureBigFrames)
 		r.Noise = func(l string) { debugf("noise: %s", l) }
 		for {
@@ -111,6 +192,10 @@ func Serve(ctx context.Context, d ServeDeps) error {
 			if err != nil {
 				inDone <- err
 				return
+			}
+			if f.Type == proto.TypePing && !pings { // only a side that pings can be missed
+				pings = true
+				go watch()
 			}
 			select {
 			case frames <- f:

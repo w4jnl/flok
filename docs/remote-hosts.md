@@ -102,7 +102,9 @@ tmux, and shows one status line and a countdown while the host is unreachable. T
 reconnects with a backoff of 1, 2, 4 … 30 s; `needs auth`, `host key`, `no flok` and
 `incompatible` are retried once a minute with the fix spelled out, `busy` (another flok already
 serves that host) every 10 s. A laptop going to sleep ends the dead ssh within about 45 s; the
-host's `flok serve` exits on the closed pipe and its hooks play there again.
+host's `flok serve` exits on the closed pipe and its hooks play there again. When the network
+changes under a connection (Wi-Fi to cable, a VPN) the host may not see it close: its `flok serve`
+leaves after 45 s without a sign from this side, and until then the row can say `busy`.
 
 The pane notes its own client in the host's tmux server (a user option `@flok-client-…`), so
 that a jump moves the pane you see here and not another terminal attached to the same host.

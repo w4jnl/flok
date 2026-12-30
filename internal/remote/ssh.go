@@ -73,7 +73,7 @@ func (s State) Hint(h hosts.Host) string {
 	case Incompatible:
 		return "`flok host install " + h.Name + "` puts this flok's version there, or use --mode plain"
 	case Busy:
-		return "another flok serves this host; stop it or disconnect here"
+		return "another flok serves this host: stop it or disconnect here; after a network change it can be this one's old connection, which ends by itself"
 	}
 	return ""
 }

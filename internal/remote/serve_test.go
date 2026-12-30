@@ -550,3 +550,92 @@ func TestFeedSource(t *testing.T) {
 		}
 	}
 }
+
+// A connection whose network went away: nothing arrives, nothing is read, and no EOF comes. The
+// session must end by itself, also from inside a blocked write, or its lock stays taken.
+func TestServeLeavesASilentSide(t *testing.T) {
+	start := func(t *testing.T) (in *io.PipeWriter, out *proto.Reader, done chan error, cancel func()) {
+		t.Helper()
+		cfg := config.Default()
+		cfg.Sounds.Enabled = false
+		cfg.Sidebar.PollMs = 200
+		ft := &tmuxtest.Fake{Screens: map[string]string{}}
+		st := state.New(t.TempDir())
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		ctx, stop := context.WithCancel(context.Background())
+		t.Cleanup(func() { stop(); inW.Close(); outR.Close() })
+		done = make(chan error, 1)
+		go func() {
+			done <- Serve(ctx, ServeDeps{
+				Hello: proto.Hello{Proto: proto.Version, Hostname: "beta"},
+				NewPoller: func(s func(pane, kind string), onStore, onRestart func()) *poller.Poller {
+					return poller.New(poller.Deps{Cfg: cfg, Tmux: ft, Store: st, Sound: s, OnStoreEvent: onStore, OnServerRestart: onRestart})
+				},
+				Inner: ft, Store: st, In: inR, Out: outW, Heartbeat: 50 * time.Millisecond, SilentAfter: 500 * time.Millisecond,
+			})
+		}()
+		return inW, proto.NewReader(outR), done, stop
+	}
+	ends := func(t *testing.T, done chan error, want error) {
+		t.Helper()
+		select {
+		case err := <-done:
+			if !errors.Is(err, want) {
+				t.Fatalf("serve returned %v, want %v", err, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("serve did not end")
+		}
+	}
+	stays := func(t *testing.T, done chan error, d time.Duration) {
+		t.Helper()
+		select {
+		case err := <-done:
+			t.Fatalf("serve ended early: %v", err)
+		case <-time.After(d):
+		}
+	}
+	drain := func(r *proto.Reader) {
+		for {
+			if _, err := r.Next(); err != nil {
+				return
+			}
+		}
+	}
+
+	t.Run("silent, its output blocked", func(t *testing.T) {
+		in, out, done, _ := start(t)
+		if _, err := out.Next(); err != nil { // the hello, and nothing is read after it
+			t.Fatal(err)
+		}
+		_ = proto.Write(in, proto.Frame{Type: proto.TypePing})
+		ends(t, done, errSilent)
+	})
+	t.Run("stopped, its output blocked", func(t *testing.T) {
+		_, out, done, stop := start(t)
+		if _, err := out.Next(); err != nil {
+			t.Fatal(err)
+		}
+		stays(t, done, 200*time.Millisecond)
+		stop()
+		ends(t, done, nil)
+	})
+	t.Run("a side that never pings is left alone", func(t *testing.T) {
+		_, out, done, _ := start(t)
+		go drain(out)
+		stays(t, done, 1200*time.Millisecond)
+	})
+	t.Run("a slow frame is not silence", func(t *testing.T) {
+		in, out, done, _ := start(t)
+		go drain(out)
+		_ = proto.Write(in, proto.Frame{Type: proto.TypePing})
+		for range 12 { // 1.2 s of one line that does not end
+			if _, err := in.Write([]byte(" ")); err != nil {
+				t.Fatal(err)
+			}
+			stays(t, done, 100*time.Millisecond)
+		}
+		ends(t, done, errSilent)
+	})
+}

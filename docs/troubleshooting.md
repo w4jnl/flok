@@ -41,8 +41,10 @@
   on the host's PATH": tmux lives somewhere the non-interactive shell does not look, add that
   directory to `[hosts] remote_path` (Homebrew, /usr/local and ~/.local/bin are there by default);
   `incompatible`: the two floks speak different protocols, `flok host install <name>` puts this
-  one's version there; `busy`: another flok
-  (or a `flok host status` still running) serves that host. `flok doctor` runs the same probe on
+  one's version there; `busy`, "already served":
+  another flok (or a `flok host status` still running) serves that host, or this one's old
+  connection does after a network change; that one ends by itself within a minute (flok 0.15.0 and
+  older on the host: some 15 minutes). `flok doctor` runs the same probe on
   every host and says which of tmux, flok, the hooks or the terminfo entry is missing there.
 - Agents on a full-mode host show only title and screen states: `flok install --claude` was not
   run on that host (`flok doctor` reports it). Sounds for remote agents play on the local side;
