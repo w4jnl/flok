@@ -4,11 +4,12 @@ User-facing changes per release, newest first. `scripts/release.sh` refuses to t
 that has no section here and uses the section as the GitHub release notes, so every release
 updates this file first. Dates are the tag dates.
 
-## Unreleased
+## 0.15.1 (2026-12-30)
 
 - A host no longer stays on "already served" for a quarter of an hour after this machine changed
   networks: `flok serve` there leaves after 45 s without a sign from this side. Needs the new flok
-  on the host (`flok host install <name>`).
+  on the host (`flok host install <name>`). The relay and the app need no update for it.
+- Library updates.
 
 ## 0.15.0 (2026-12-26)
 
