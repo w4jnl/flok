@@ -30,7 +30,8 @@ One binary, several roles selected by subcommand (`internal/cli/root.go`):
   starts over ssh on a remote host (`hosts.json`, mode `full`). It runs the same poller as the
   sidebar and streams JSON-lines frames (`internal/remote/proto`: hello/snap/event/pong/error
   out, goto/seen/visible/ping in); it holds `serve.lock` (flock) so `flok hook` on that host
-  stays silent while served, and ends on stdin EOF. `remote.Manager` is the local end: one
+  stays silent while served, and ends on stdin EOF or 45 s after the last byte of a side that pings
+  (a dead connection keeps the lock otherwise; writes give up then too). `remote.Manager` is the local end: one
   goroutine per enabled host, `full` over `serve`, `plain` driving `tmux.Remote` (ssh + quoted
   tmux command) with a per-host store under `$FLOK_STATE/hosts/<name>/`; states and backoff in
   `internal/remote/ssh.go`. a frame to a host may be `proto.MaxAnswerLine` long when its serve says `big-frames` (an answer's files), `MaxLine` otherwise, and the sender checks first; the attach loop leaves its client's tty in the host's tmux as `@flok-client-<id>` (`remote.ClientOption`), so jumps move that client and not another one attached there; ssh argv is always exec'd, never a shell; remote strings come from
