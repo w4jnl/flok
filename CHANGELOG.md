@@ -16,6 +16,11 @@ updates this file first. Dates are the tag dates.
 - It works for agents on remote hosts (the host needs this version, in full mode) and for Claude
   Code; an agent flok cannot read yet says so. `flok log --print` gives the same as text.
 
+**Popups**
+
+- flok's popups (the key help, a host install, pairing) have your terminal's background again:
+  tmux 3.8 drew them on a grey that made the dim text hard to read.
+
 **The feed on the phone**
 
 - **Prompts that were missing are there:** those that begin with pasted text, those sent while the

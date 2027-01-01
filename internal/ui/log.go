@@ -511,7 +511,7 @@ func took(d time.Duration) string {
 func (m LogModel) style(c lipgloss.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
 
 func (m LogModel) rule(text string) string {
-	return m.style(m.theme.Comment).Render(ansi.Truncate("  ── "+text+" "+strings.Repeat("─", max(0, m.w-8-ansi.StringWidth(text))), m.w, ""))
+	return m.style(m.theme.CommentText).Render(ansi.Truncate("  ── "+text+" "+strings.Repeat("─", max(0, m.w-8-ansi.StringWidth(text))), m.w, ""))
 }
 
 // lines draws the list: the day where it changes, where the conversation was cleared, and the
@@ -522,9 +522,9 @@ func (m LogModel) lines() []logLine {
 	s := m.shown()
 	switch {
 	case m.older:
-		out = append(out, logLine{m.style(m.theme.Comment).Render("  earlier prompts…"), -1})
+		out = append(out, logLine{m.style(m.theme.CommentText).Render("  earlier prompts…"), -1})
 	case m.more:
-		out = append(out, logLine{m.style(m.theme.Comment).Render("  ↑ earlier prompts"), -1})
+		out = append(out, logLine{m.style(m.theme.CommentText).Render("  ↑ earlier prompts"), -1})
 	}
 	last := ""
 	for _, i := range s {
@@ -580,7 +580,7 @@ func (m LogModel) turnLines(i int) []string {
 		text := Plain(p.Text)
 		lead, pw := blank, w
 		if !p.At.IsZero() {
-			lead = "  " + m.style(th.Comment).Render(p.At.Local().Format("15:04")) + "  "
+			lead = "  " + m.style(th.CommentText).Render(p.At.Local().Format("15:04")) + "  "
 		}
 		if n == 0 {
 			lead = mark + strings.TrimPrefix(lead, "  ")
@@ -598,7 +598,7 @@ func (m LogModel) turnLines(i int) []string {
 			}
 			line := st.Render(l)
 			if k == 0 && n == 0 && meta != "" {
-				line = pad(line, pw, lipgloss.NewStyle()) + "  " + m.style(th.Comment).Render(meta)
+				line = pad(line, pw, lipgloss.NewStyle()) + "  " + m.style(th.CommentText).Render(meta)
 			}
 			add(lead, line)
 			lead = blank
@@ -617,18 +617,18 @@ func (m LogModel) turnLines(i int) []string {
 		if text == "" {
 			text = "no answer"
 		}
-		reply("✕", th.Orange, "interrupted · "+text, th.Comment, replyLines)
+		reply("✕", th.Orange, "interrupted · "+text, th.CommentText, replyLines)
 	case text != "":
 		glyph, gc := "✓", th.Done
 		if running && later == "" {
-			glyph, gc = "·", th.Comment // said on the way, not the answer yet
+			glyph, gc = "·", th.CommentText // said on the way, not the answer yet
 		}
 		reply(glyph, gc, text, th.FG, replyLines)
 	case !running:
-		reply("–", th.Comment, "no written answer", th.Comment, 1)
+		reply("–", th.CommentText, "no written answer", th.CommentText, 1)
 	}
 	if later != "" {
-		reply("↳", th.Comment, t.LaterAt.Local().Format("15:04")+" "+later, th.Comment, 1)
+		reply("↳", th.CommentText, t.LaterAt.Local().Format("15:04")+" "+later, th.CommentText, 1)
 	}
 	if running {
 		if m.ans.State == agent.Blocked {
@@ -638,7 +638,7 @@ func (m LogModel) turnLines(i int) []string {
 			if t.Doing != "" {
 				doing += " · " + Plain(t.Doing)
 			}
-			reply(spinnerFrames[m.frame%len(spinnerFrames)], th.Working, doing, th.Comment, 1)
+			reply(spinnerFrames[m.frame%len(spinnerFrames)], th.Working, doing, th.CommentText, 1)
 		}
 	}
 	return out
@@ -673,7 +673,7 @@ func (m LogModel) detailLines() []string {
 	th := m.theme
 	w := max(10, min(m.w-logGutter-1, 110)) // a wide terminal is too wide a line to read
 	blank := strings.Repeat(" ", logGutter)
-	comment := m.style(th.Comment)
+	comment := m.style(th.CommentText)
 	var out []string
 	gap := func() {
 		if n := len(out); n > 0 && out[n-1] != "" {
@@ -806,7 +806,7 @@ func (m LogModel) View() string {
 		return ""
 	}
 	th := m.theme
-	dim, fg := m.style(th.Comment), m.style(th.FG)
+	dim, fg := m.style(th.CommentText), m.style(th.FG)
 	title, hint := "", ""
 	var body []string
 	if m.asked != "" {

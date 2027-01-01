@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/w4jnl/flok/internal/agent"
+	"github.com/w4jnl/flok/internal/config"
 	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/sessionlog"
 )
@@ -236,4 +237,17 @@ func TestLogRows(t *testing.T) {
 		return sessionlog.Answer{Note: "flok cannot read the sessions of copilot yet"}, nil
 	})
 	r.has("flok cannot read the sessions of copilot yet")
+}
+
+// The times and the later updates are there to be read, so they meet the contrast for text.
+func TestLogGreyIsReadable(t *testing.T) {
+	cfg := config.Default()
+	for name, p := range map[string]config.Palette{"dark": cfg.Theme.Palette, "light": cfg.Theme.Light} {
+		th := NewTheme(p)
+		c, ok1 := parseHex(th.CommentText)
+		b, ok2 := parseHex(th.BG)
+		if !ok1 || !ok2 || contrast(c, b) < minContrast {
+			t.Errorf("%s: %s on %s", name, th.CommentText, th.BG)
+		}
+	}
 }

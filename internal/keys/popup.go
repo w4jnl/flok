@@ -12,9 +12,9 @@ func PopupArgs(f tmux.Features, client, cmd string) []string {
 
 // popupStyle is the terminal's own colours, for the popup and its border alike: flok's help and
 // install output are drawn for the terminal's background, and tmux 3.8 gives popups a grey one
-// of its own (popup-style bg=themedarkgrey). Both flags get the same style, so which of -s and
-// -S styles the border does not matter.
-const popupStyle = "fg=default,bg=default"
+// of its own (popup-style bg=themedarkgrey), which "default" leaves in place; "terminal" does
+// not. Both flags get the same style, so which of -s and -S styles the border does not matter.
+const popupStyle = "fg=terminal,bg=terminal"
 
 // PopupArgsTitled is PopupArgs with the popup's title (shown from 3.3 on).
 func PopupArgsTitled(f tmux.Features, client, cmd, title string) []string {

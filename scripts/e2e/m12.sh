@@ -42,6 +42,9 @@ expect_soon "the sidebar sees the agent in front" "^$AGENT\$" json "$SNAP" "s['f
 tmux -L "$TTYS" send-keys -t t C-b v
 expect_soon "the log opens over the work pane" 'now the docs' shown
 expect_soon "… with the divider of the /clear and the work going on" 'working [0-9]+' shown
+if tmux_at_least 3 3; then
+  expect "… on the terminal's own background, not tmux's popup grey" '^0$' "$(tmux -L "$TTYS" capture-pane -e -p -t t | grep 'first, last' | grep -cE '[[;]48;[25];' || true)"
+fi
 expect "… and the sidebar still beside it" 'sessions' "$(seen)"
 press() { if tmux_at_least 3 2; then tmux -L "$TTYS" send-keys -t t "$@"; else OUT send-keys -t flok-log "$@"; fi; }
 press k Enter
