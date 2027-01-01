@@ -4,15 +4,19 @@ User-facing changes per release, newest first. `scripts/release.sh` refuses to t
 that has no section here and uses the section as the GitHub release notes, so every release
 updates this file first. Dates are the tag dates.
 
-## Unreleased
+## 0.16.0 (2027-01-02)
+
+For the log on the phone, update every part: flok on each Mac and host, the relay and the app. Older
+ones keep working together, without it.
 
 **The session log**
 
 - **What you asked and when, with the answer in a line.** `prefix v`, or `v` on an agent in the
   sidebar, opens the log of an agent's session over the work pane: every prompt with its time, the
   agent's answer under it, how long it took. Enter shows a turn in full, `/` finds one, `?` lists
-  the keys and signs, Esc is back at the agent's own screen, which is not touched. Prompts from other agents carry their name,
-  interrupted turns say so, and the log goes on across a `/clear` made from this version on.
+  the keys and signs, Esc is back at the agent's own screen, which is not touched. Prompts from
+  other agents carry their name, interrupted turns say so, and the log goes on across a `/clear`
+  made from this version on.
 - It works for agents on remote hosts (the host needs this version, in full mode) and for Claude
   Code; an agent flok cannot read yet says so. `flok log --print` gives the same as text.
 - **On the iPhone and iPad** it is a third view of an agent, next to the feed and the screen: a card
@@ -24,7 +28,6 @@ updates this file first. Dates are the tag dates.
 - flok's popups (the key help, a host install, pairing) have your terminal's background again:
   tmux 3.8 drew them on a grey that made the dim text hard to read. The dim lines of the key
   help are lighter as well.
-
 - On tmux 3.2 and 3.2a (RHEL 9) the keys' messages, "nothing pending" and the like, show on the
   status line again instead of a window with "returned 1".
 
@@ -37,7 +40,7 @@ updates this file first. Dates are the tag dates.
   first.
 - After a `/clear` the feed goes on with the new session, without leaving the agent first.
 - Very large sessions open at once.
-- Times on the prompts and the names of other agents need the next version of the app.
+- Times on the prompts and the names of other agents need this version of the app.
 
 ## 0.15.1 (2026-12-30)
 
