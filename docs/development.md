@@ -8,7 +8,7 @@ The rules are in [CLAUDE.md](../CLAUDE.md); how the parts work inside is in
 ```sh
 make build             # bin/flok with the version stamped from git describe
 make test              # unit tests
-make e2e               # headless end-to-end suites on isolated tmux servers, m1..m11, in order
+make e2e               # headless end-to-end suites on isolated tmux servers, m1..m12, in order
 scripts/e2e/m4.sh      # one suite (make e2e SUITES="m4 m7" for a few)
 make relay             # bin/flok-relay, the phone's relay (cgo-free)
 make ios-build         # the iOS app for the simulator, no signing (ios-test runs its unit tests)
@@ -51,6 +51,7 @@ internal/awake         keep-awake power assertions (IOKit through purego, no cgo
 internal/merge         authority merge of all state sources into one snapshot
 internal/state         hook state machine and the file store (flock, atomic writes)
 internal/agent         model, events, adapters (claude, copilot)
+internal/sessionlog    the question and answer behind `flok log`: pages of a pane's turns, across a /clear
 internal/notes         the journal per agent session, its import worker and the hosts' claim; the record is the contract with nt (docs/notes.md)
 internal/rules         herdr manifest engine (regions, matchers), bundled manifests
 internal/claudereg     `claude agents --json` reader, pid → tty → pane

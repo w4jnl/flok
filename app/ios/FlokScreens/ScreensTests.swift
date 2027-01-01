@@ -72,6 +72,27 @@ final class ScreensTests: XCTestCase {
         shot("lock")
     }
 
+    /// The log of a session and one turn in full, on their own: not among the README's pictures.
+    func testLog() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-relayURL", try XCTUnwrap(env["FLOK_RELAY"]), "-deviceToken", try XCTUnwrap(env["FLOK_DEVICE_TOKEN"]), "-open", "home:%5"]
+        app.launch()
+        let log = app.segmentedControls.buttons["Log"]
+        XCTAssertTrue(log.waitForExistence(timeout: 15), "no log to switch to")
+        log.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Apple Pay works'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the log never arrived")
+        sleep(1)
+        shot("log")
+        app.swipeDown()
+        sleep(1)
+        shot("log-top")
+        row.tap()
+        XCTAssertTrue(app.buttons["Previous prompt"].waitForExistence(timeout: 5), "the turn did not open")
+        sleep(1)
+        shot("log-turn")
+    }
+
     private func shot(_ name: String) {
         let png = XCUIScreen.main.screenshot().pngRepresentation
         try? png.write(to: URL(fileURLWithPath: shots).appendingPathComponent(name + ".png"))

@@ -21,7 +21,7 @@ make test                  # go test ./...
 make vet                   # go vet ./...
 go test ./internal/merge -run TestHookAuthorityAndSeen -v   # one test
 go test ./internal/rules -run TestClaudeFixtures -v         # screen-rule fixtures
-make e2e                   # headless end-to-end suites m1..m11 in order (scripts/e2e/run-all.sh); SUITES="m4 m7" for a subset
+make e2e                   # headless end-to-end suites m1..m12 in order (scripts/e2e/run-all.sh); SUITES="m4 m7" for a subset
 make relay                 # go build -o bin/flok-relay ./cmd/flok-relay (the phone relay, cgo-free)
 scripts/e2e/m1.sh          # one suite (see below); never run two at once, they share the isolated servers
 scripts/spike/m0-outer.sh check   # nested-outer passthrough checks on isolated servers
@@ -95,6 +95,7 @@ Each one was paid for; the reasons are in [docs/architecture.md](docs/architectu
 | `internal/answer`, `link`, `feed`, `push` | the phone's answers, the link to the relay, the feed, ntfy |
 | `internal/relay`, `cmd/flok-relay`, `deploy/relay` | the relay |
 | `app/ios`, `app/API.md` | the iPhone and iPad app, and the contract it uses |
+| `internal/sessionlog` | the turns behind `flok log` (read by `internal/feed`) |
 | `internal/notes` | session reports into nt |
 | `internal/bar`, `cmd/flok-bar` | the menu bar |
 | `internal/install` | hooks and the starter tmux.conf |

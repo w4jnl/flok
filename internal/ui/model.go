@@ -824,6 +824,12 @@ func (m Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+	case "v": // the session log of the agent row under the cursor, over the work pane
+		if i := m.cursor[panelAgents]; m.panel == panelAgents && i < len(m.snap.Agents) {
+			a := m.snap.Agents[i]
+			return m, m.runFlok("log", agent.PaneRef{Host: a.Host, ID: a.PaneID}.String(), "--open")
+		}
+		return m, nil
 	case "r":
 		if m.panel == panelHosts { // reconnect the selected host now
 			if host, ok := m.hostAt(m.cursor[panelHosts]); ok && host != "" {

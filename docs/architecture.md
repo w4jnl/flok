@@ -52,7 +52,7 @@ One binary, several roles selected by subcommand (`internal/cli/root.go`):
   prints in double quotes), never by the window they sit in; a second loop for the same host is a
   stray and is killed; every 5th poll the sidebar re-reads which pane is next to it and resyncs
   `front`/runtime.json (`resyncFront`). flok's keys inside a remote session: `remote.InstallKeys`
-  binds `prefix b B g o a u U`, the menus `A S @` and the server keys in the host's running tmux (serve does it in full mode with
+  binds `prefix b B g o a u U v`, the menus `A S @` and the server keys in the host's running tmux (serve does it in full mode with
   `run-shell "<flok> relay <cmd>"`, the plain-mode conn with `set-option -g @flok-request <cmd>`)
   and restores the host's own bindings on disconnect, one tmux invocation each way; the originals
   are recorded in that server as `@flok-orig-<key>` user options in the same invocation that
@@ -112,6 +112,23 @@ One binary, several roles selected by subcommand (`internal/cli/root.go`):
 - `flok jump|next|prev|toggle|hide|focus|reload` (`internal/cli/nav.go`): one-shot commands
   bound in the user's tmux.conf. They build a throwaway merge snapshot (no registry poll, too
   slow) and read `runtime.json` to find the outer panes and the inner client tty.
+- `flok log` (`internal/cli/log.go`, `internal/ui/log.go`): the turns of a session. Three layers,
+  so that another agent's log is one more reader: `feed.Source` (`Turns`: a page before a cursor,
+  `Turn`: one in full) with an entry per agent id in `sources`; `lineFile`, the Source over a
+  JSON-lines file, which needs only the agent's line parser (`claude.go`: an `Item` and a `Mark`:
+  sent mid-turn, woken by background work, ended, interrupted) and reads windows from the file's
+  end (8 MB, doubled until the page is full: transcripts reach hundreds of MB); and
+  `internal/sessionlog`, the question and answer about a pane (`Read`), which also walks back
+  across `/clear`: the hook sees `SessionStart` with source `clear`, the machine hands out the
+  transcript before it (`Effects.Cleared`) and `Store.SetCleared` writes `cleared/<session>.json`.
+  A cursor is `<session>@<offset>.<line id>` and only reaches files the pane's record leads to.
+  The view asks every second with the last answer's tag (size and state; 3 s on a host) and a host
+  is asked `flok log --json` over its shared ssh connection: read there, drawn here. `--open` puts
+  it in an outer `display-popup` exactly over the work pane. An open turn is shown as running only
+  while the agent's record says so. m12 covers it. The phone asks the same (`GET /api/log`, a `log`
+  frame each way, `wire.FeatureLog`): the sidebar reads off its loop (`ui/link.go` `logCmd`) with
+  the CLI's `sessionlog.ReaderFor`, and the relay hands `log_page` on as raw JSON, so a new field
+  needs no new relay. m11 covers it, for a local and a beta pane.
 - `flok keep-awake [on|off|toggle|status]` (`internal/cli/keepawake.go`, macOS only): writes the
   `keep-awake` marker in the state dir and waits for the sidebar to confirm through
   `snapshot.json`. The **sidebar** holds the power assertions (`internal/awake`: IOKit's
@@ -214,8 +231,12 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   assistant's text blocks and each tool call as one line (`feed.Line`: `Ran <Bash description>`,
   `Read <file>`; never input or output), skips thinking, tool results, side chains, the
   compaction summary (`isCompactSummary`; the `compact_boundary` system line is the note) and
-  the tagged text Claude Code puts into user turns; `feed.Tail` follows one file and hands out a
-  `Reset` (the last `MaxItems`) then deltas. A subscription (the same `subscribe` as screens)
+  the tagged text Claude Code puts into user turns. `origin.kind` tells the user's words
+  (trusted even when they start with a tag: a paste, a slash command) from another session's
+  (`Item.From`) and from wakes; a prompt sent while the agent works is a `queued_command`
+  attachment. `feed.Tail` follows one file, a large one from near its end, and hands out a
+  `Reset` (`MaxItems`, cut by `feed.Keep`: old tool lines before prompts, as the relay does) then
+  deltas; when the record names another transcript (a `/clear`) the reader makes a new Tail. A subscription (the same `subscribe` as screens)
   brings `feed` frames besides `screen` ones: the sidebar tails its own panes on the link tick
   (`feedSubs`, `Model.feedTails`; a pane without a transcript, Copilot or hook-less or on a
   plain-mode host, gets one `Note` so the app shows the screen), serve tails a full-mode host's
@@ -294,7 +315,7 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   instance's `phone` link frame, one live code per instance, 5 min, once, and tells that
   instance `paired` under the request's id; `forgetPhone` drops the key, the phone's devices and
   closes its streams with `wire.CloseForgotten`; `/api/ws` live stream, `/api/answer` waits for the
-  instance's ack, `/api/screen` one look at a pane for the expanded notification), subscriptions
+  instance's ack, `/api/screen` one look at a pane for the expanded notification, `/api/log` the session log), subscriptions
   refcounted per instance and pane (a watched pane's last screen is kept, so a second viewer gets
   it at once), the last snapshot kept while offline, per-device notification settings
   (`relay/prefs.go`: kinds on/off, sound, time-sensitive, mutes by instance+host+agent name; with

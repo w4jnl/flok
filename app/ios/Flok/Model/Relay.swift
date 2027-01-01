@@ -413,6 +413,12 @@ final class Relay {
         }
     }
 
+    /// An agent's session log, a page or one turn of it, read on its machine now.
+    func log(_ t: Target, before: String? = nil, turn: String? = nil, tag: String? = nil) async throws -> LogAnswer {
+        guard let api = RelayAPI(relayURL: settings.relayURL, token: settings.deviceToken) else { throw RelayError.notConfigured }
+        return try await api.log(instance: t.instance, pane: t.pane, before: before, turn: turn, tag: tag, session: http)
+    }
+
     func markSeen(_ t: Target) async throws {
         try await post("/api/seen", SeenBody(instance: t.instance, pane: t.pane))
     }

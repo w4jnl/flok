@@ -209,6 +209,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/devices/{token}/prefs", s.withDevice(s.handleDevicePrefs))
 	mux.HandleFunc("PUT /api/devices/{token}/activity", s.withDevice(s.handleDeviceActivity))
 	mux.HandleFunc("GET /api/screen", s.withDevice(s.handleScreen))
+	mux.HandleFunc("GET /api/log", s.withDevice(s.handleLog))
 	return mux
 }
 

@@ -57,6 +57,8 @@ usage: flok <command>
               --remove takes flok's hooks out again
   resurrect   tmux-resurrect integration (save <state-file>; called by its save hook)
   menu        agents | sessions | servers: a tmux menu over the work pane (prefix A / S / @)
+  log         an agent's session: every prompt with its time, the answer in a line, a turn in
+              full [%12|beta:%12] [--open: popup over the work pane] [--print [-n N]]
   last        session | window | pane | agent | server: back to the previous one
               (bind your keys to these with [keys] map in config.toml)
   host        remote tmux servers shown next to the local one: add <name> <user@host>
@@ -64,7 +66,7 @@ usage: flok <command>
               install (put flok on the host from here), reconnect (flok host --help)
   serve       --stdio: run headless on this host for a flok on another machine (started over
               ssh by that flok; --hello prints the greeting and exits)
-  relay       <toggle|hide|focus|jump|next|keep-awake|link|menu …|host …>: a flok key pressed inside
+  relay       <toggle|hide|focus|jump|next|keep-awake|link|log|menu …|host …>: a flok key pressed inside
               a served host's tmux (bound there by flok while connected)
   hook        hook receiver used by the agents (stdin JSON; never call by hand)
   completion  print a bash or zsh completion script (flok completion bash|zsh)
@@ -128,6 +130,8 @@ func Main(args []string) int {
 		return runStatus(cfg, args[1:])
 	case "hook":
 		return runHook(cfg, args[1:])
+	case "log":
+		return runLog(cfg, args[1:])
 	case "keys":
 		return runKeys(cfg, args[1:])
 	case "goto":

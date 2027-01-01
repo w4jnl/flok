@@ -6,6 +6,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"log"
 	"os"
@@ -19,6 +20,8 @@ import (
 	"github.com/w4jnl/flok/internal/agent"
 	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/link"
+	"github.com/w4jnl/flok/internal/link/wire"
+	"github.com/w4jnl/flok/internal/sessionlog"
 	"github.com/w4jnl/flok/internal/snapshot"
 )
 
@@ -91,6 +94,31 @@ func feedOf(p pane, screen string) feed.Feed {
 	return f
 }
 
+// logOf is a made-up session log with a turn of every kind, the same for each agent.
+func logOf(q wire.LogQuery, f feed.Feed) sessionlog.Answer {
+	now := time.Now()
+	turn := func(id string, ago, took time.Duration, from, prompt, reply string, tools int) feed.Turn {
+		at := now.Add(-ago)
+		return feed.Turn{Cursor: id, Prompts: []feed.Prompt{{At: at, From: from, Text: prompt}}, Reply: reply, Ended: at.Add(took), State: feed.TurnDone, Tools: tools}
+	}
+	turns := []feed.Turn{
+		turn("1", 26*time.Hour, 6*time.Minute, "", "The checkout page is slow on phones. Find out why, no changes yet.", "Most of the time goes into one image: the banner is 4 MB and loads before the form.", 14),
+		turn("2", 25*time.Hour, 40*time.Second, "", "ok, fix it", "Done: the banner is 180 KB now and loads after the form.", 5),
+		turn("3", 80*time.Minute, 11*time.Minute, "", "Add Apple Pay to the checkout", "Apple Pay works in the sandbox. The merchant id for production is still missing.", 31),
+		turn("4", 50*time.Minute, 90*time.Second, "docs", "I am writing the payment page. Which cards does the checkout take?", "Visa, Mastercard and American Express, and Apple Pay from this release on.", 2),
+		turn("5", 30*time.Minute, 20*time.Second, "", "also rename the whole module", "", 3),
+		turn("6", 42*time.Second, 0, "", "Write a test for a declined payment, and one for a card that expired", "", 4),
+	}
+	turns[2].Cleared = now.Add(-85 * time.Minute)
+	turns[2].Later, turns[2].LaterAt = "The end-to-end tests are green on all browsers.", now.Add(-60*time.Minute)
+	turns[4].State = feed.TurnInterrupted
+	turns[5].State, turns[5].Ended, turns[5].Doing = feed.TurnOpen, time.Time{}, "Read checkout.tsx"
+	if q.Turn != "" {
+		return sessionlog.Answer{Detail: &feed.Detail{Turn: turns[5], Items: f.Items}}
+	}
+	return sessionlog.Answer{Kind: "claude", State: agent.Working, Tag: "demo", Same: q.Tag == "demo", Page: &feed.Page{Turns: turns}}
+}
+
 // run links one instance: its snapshot, then a screen and a feed for every subscription and an
 // ack for every answer.
 func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.Host) {
@@ -124,6 +152,9 @@ func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.
 				cl.Forget(m.Command.Pane)
 				cl.Screen(m.Command.Pane, screens[m.Command.Pane])
 				cl.Feed(m.Command.Pane, feeds[m.Command.Pane])
+			case m.Command != nil && m.Command.Kind == "log":
+				page, _ := json.Marshal(logOf(m.Command.Log, feeds[m.Command.Pane]))
+				cl.Log(m.Command.ID, page)
 			case m.Command != nil && (m.Command.Kind == "answer" || m.Command.Kind == "seen"):
 				cl.Ack(m.Command.ID, "")
 			}

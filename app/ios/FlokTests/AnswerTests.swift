@@ -205,6 +205,15 @@ struct PresenceTests {
         #expect(pick(true, nil, false, .feed, true) == .feed && pick(true, nil, false, nil, true) == .screen && pick(false, .feed) == .screen)
     }
 
+    @Test func theLogOpensOnlyWhereThereIsOne() {
+        func pick(log: Bool, _ visit: AgentPane?, _ kept: AgentPane?) -> AgentPane {
+            PaneChooser.pick(hasFeed: true, hasLog: log, thisVisit: visit, askedAtOpen: false, remembered: kept, openOnScreen: false)
+        }
+        #expect(pick(log: true, .log, nil) == .log && pick(log: true, nil, .log) == .log)
+        #expect(pick(log: false, .log, nil) == .feed && pick(log: false, nil, .log) == .feed, "an older flok")
+        #expect(pick(log: true, nil, nil) == .feed, "never the default")
+    }
+
     @Test func aStaleOrFailedAgentLooksIt() {
         let stale = Made.agent(#","stale":true"#, state: "working")
         #expect(StateStyle.label(stale) == "not connected")

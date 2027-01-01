@@ -7,13 +7,9 @@ package feed
 
 import (
 	"bufio"
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -25,12 +21,14 @@ const (
 	KindPrompt = "prompt" // what the user typed
 	KindText   = "text"   // what the assistant wrote (markdown)
 	KindTool   = "tool"   // a tool call, as one line ("Ran go test ./...", "Read notes.go")
-	KindNote   = "note"   // something about the session itself ("context compacted")
+	KindNote   = "note"   // something about the session itself ("Context compacted", "Interrupted")
 )
 
-// Bounds. MaxItems is how many items a feed keeps and a Reset frame carries; MaxText cuts a
-// prompt or a text block (runes); MaxLine a tool line.
+// Bounds. MaxItems is how many items a feed keeps and a Reset frame carries, the newest
+// keepLast of them whatever they are; MaxText cuts a prompt or a text block (runes); MaxLine a
+// tool line.
 const (
+	keepLast = MaxItems / 2
 	MaxItems = 80
 	MaxText  = 6000
 	MaxLine  = 120
@@ -43,6 +41,7 @@ type Item struct {
 	At   time.Time `json:"at,omitzero"`
 	Text string    `json:"text"`
 	Tool string    `json:"tool,omitempty"` // KindTool: the tool's name, for an icon
+	From string    `json:"from,omitempty"` // KindPrompt: the agent that sent it; "" = the user
 }
 
 // Feed is what travels: the items of one pane. Reset says the list replaces what the reader
@@ -64,10 +63,17 @@ type Tail struct {
 	rest  []byte // an incomplete last line, kept until it is finished
 	items []Item // the last MaxItems seen
 	sent  bool   // whether the reader got a Reset with the items so far
+
+	window int64 // the next first read's share of the file's end
 }
 
-// NewTail starts following path from its beginning.
-func NewTail(path string) *Tail { return &Tail{path: path} }
+// NewTail starts following path: from its beginning, or in a large file from near its end,
+// where the items to keep are.
+func NewTail(path string) *Tail { return &Tail{path: path, window: firstWindow} }
+
+// firstWindow is how much of a large transcript's end is read at first; four times as much
+// while that holds too few items, so a file of hundreds of megabytes costs no full read.
+const firstWindow = 8 << 20
 
 // Path is the file this Tail follows.
 func (t *Tail) Path() string { return t.path }
@@ -99,18 +105,43 @@ func (t *Tail) read() ([]Item, error) {
 		return nil, err
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err == nil && st.Size() < t.off { // truncated: start over
-		t.off, t.rest, t.items, t.sent = 0, nil, nil, false
-	}
-	if _, err := f.Seek(t.off, io.SeekStart); err != nil {
+	st, err := f.Stat()
+	if err != nil {
 		return nil, err
 	}
+	if st.Size() < t.off { // truncated: start over
+		t.off, t.rest, t.items, t.sent, t.window = 0, nil, nil, false, firstWindow
+	}
+	for w := t.window; t.off == 0 && len(t.items) == 0 && w > 0 && w < st.Size(); w *= 4 {
+		items, err := t.from(f, st.Size()-w, true)
+		if err != nil || len(items) >= MaxItems {
+			t.items = Keep(items)
+			return t.items, err
+		}
+		t.off, t.rest = 0, nil
+	}
+	fresh, err := t.from(f, t.off, false)
+	if len(fresh) > 0 {
+		t.items = Keep(append(t.items, fresh...))
+	}
+	return fresh, err
+}
+
+// from reads the lines after off; cut says off is likely inside one, which is skipped.
+func (t *Tail) from(f *os.File, off int64, cut bool) ([]Item, error) {
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return nil, err
+	}
+	t.off = off
 	var fresh []Item
 	r := bufio.NewReaderSize(f, 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')
-		if len(line) > 0 && err == nil {
-			t.off += int64(len(line))
+		t.off += int64(len(line))
+		switch {
+		case cut:
+			cut = err != nil
+		case len(line) > 0 && err == nil:
 			if len(t.rest) > 0 {
 				line = append(t.rest, line...)
 				t.rest = nil
@@ -118,194 +149,35 @@ func (t *Tail) read() ([]Item, error) {
 			if it, ok := Parse(line); ok {
 				fresh = append(fresh, it)
 			}
-		} else if len(line) > 0 { // no newline yet: keep it for the next read
+		case len(line) > 0: // no newline yet: keep it for the next read
 			t.rest = append(t.rest, line...)
-			t.off += int64(len(line))
 		}
 		if err != nil {
-			break
+			return fresh, nil
 		}
 	}
-	if len(fresh) > 0 {
-		t.items = append(t.items, fresh...)
-		if n := len(t.items) - MaxItems; n > 0 {
-			t.items = append([]Item(nil), t.items[n:]...)
-		}
-	}
-	return fresh, nil
 }
 
-// entry is the part of a transcript line the feed reads.
-type entry struct {
-	Type        string    `json:"type"`
-	Subtype     string    `json:"subtype"`
-	UUID        string    `json:"uuid"`
-	Timestamp   time.Time `json:"timestamp"`
-	IsSidechain bool      `json:"isSidechain"`
-	IsMeta      bool      `json:"isMeta"`
-	// The summary Claude Code writes itself after a compaction, as a user turn of thousands of
-	// characters (isCompactSummary; the boundary before it is the note the feed shows), and
-	// what it shows in the transcript alone.
-	IsCompactSummary bool `json:"isCompactSummary"`
-	TranscriptOnly   bool `json:"isVisibleInTranscriptOnly"`
-	Message          *struct {
-		Role    string          `json:"role"`
-		Content json.RawMessage `json:"content"`
-	} `json:"message"`
-}
+// Keep cuts a feed to MaxItems. One long answer runs more tools than that, and the prompt it
+// answers must not scroll out behind them: among the items before the newest keepLast, the
+// oldest tool lines go first, then the oldest of the rest.
+func Keep(items []Item) []Item { return keep(items, MaxItems, keepLast) }
 
-type block struct {
-	Type  string         `json:"type"`
-	Text  string         `json:"text"`
-	Name  string         `json:"name"`
-	Input map[string]any `json:"input"`
-}
-
-// Parse reads one transcript line. Besides the user's prompts, the assistant's text and its
-// tool calls, everything is skipped: thinking, tool results, a subagent's side chain, the
-// session's bookkeeping, the summary it writes into a user turn after a compaction (the
-// `Context compacted` note stands for it), and the text Claude Code itself puts into a user
-// turn (system reminders, task notifications, slash-command output), which starts with a tag.
-func Parse(line []byte) (Item, bool) {
-	var e entry
-	if json.Unmarshal(bytes.TrimSpace(line), &e) != nil || e.IsSidechain {
-		return Item{}, false
+func keep(items []Item, most, last int) []Item {
+	drop := len(items) - most
+	if drop <= 0 {
+		return items
 	}
-	switch e.Type {
-	case "system":
-		if e.Subtype == "compact_boundary" {
-			return Item{ID: id(e), Kind: KindNote, At: e.Timestamp, Text: "Context compacted"}, true
+	old := items[:len(items)-last]
+	out := make([]Item, 0, len(items))
+	for _, it := range old {
+		if it.Kind == KindTool && drop > 0 {
+			drop--
+			continue
 		}
-		return Item{}, false
-	case "user", "assistant":
-	default:
-		return Item{}, false
+		out = append(out, it)
 	}
-	if e.Message == nil || e.IsMeta || e.IsCompactSummary || e.TranscriptOnly {
-		return Item{}, false
-	}
-	var blocks []block
-	var s string
-	if json.Unmarshal(e.Message.Content, &s) == nil {
-		blocks = []block{{Type: "text", Text: s}}
-	} else if json.Unmarshal(e.Message.Content, &blocks) != nil {
-		return Item{}, false
-	}
-	if e.Type == "user" {
-		var texts []string
-		images := 0
-		for _, b := range blocks {
-			switch b.Type {
-			case "text":
-				if t := strings.TrimSpace(b.Text); t != "" && !strings.HasPrefix(t, "<") {
-					texts = append(texts, t)
-				}
-			case "image":
-				images++
-			}
-		}
-		text := strings.Join(texts, "\n\n")
-		if images > 0 {
-			if text != "" {
-				text += "\n\n"
-			}
-			text += fmt.Sprintf("[%s]", plural(images, "image"))
-		}
-		if text == "" {
-			return Item{}, false
-		}
-		return Item{ID: id(e), Kind: KindPrompt, At: e.Timestamp, Text: cut(text, MaxText)}, true
-	}
-	for _, b := range blocks { // one block per line in practice; the first that reads is it
-		switch b.Type {
-		case "text":
-			if t := strings.TrimSpace(b.Text); t != "" {
-				return Item{ID: id(e), Kind: KindText, At: e.Timestamp, Text: cut(t, MaxText)}, true
-			}
-		case "tool_use":
-			return Item{ID: id(e), Kind: KindTool, At: e.Timestamp, Text: Line(b.Name, b.Input), Tool: b.Name}, true
-		}
-	}
-	return Item{}, false
-}
-
-func id(e entry) string {
-	if e.UUID != "" {
-		return e.UUID
-	}
-	return e.Timestamp.Format(time.RFC3339Nano)
-}
-
-// Line is a tool call in a few words, the way a reader would say it: "Ran go test ./..."
-// (Bash's own description when it has one), "Read notes.go", "Edited model.go", "Searched for
-// func Parse", "Asked: Which branch?", "Started an agent: review the diff". Nothing of the
-// input beyond that one phrase.
-func Line(tool string, input map[string]any) string {
-	s := func(k string) string {
-		v, _ := input[k].(string)
-		return strings.TrimSpace(v)
-	}
-	first := func(v string) string {
-		if i := strings.IndexByte(v, '\n'); i >= 0 {
-			v = v[:i]
-		}
-		return v
-	}
-	var line string
-	switch tool {
-	case "Bash":
-		if d := s("description"); d != "" {
-			line = "Ran " + d
-		} else {
-			line = "Ran " + first(s("command"))
-		}
-	case "Read":
-		line = "Read " + filepath.Base(s("file_path"))
-	case "Edit", "MultiEdit", "NotebookEdit":
-		line = "Edited " + filepath.Base(s("file_path"))
-	case "Write":
-		line = "Wrote " + filepath.Base(s("file_path"))
-	case "Grep":
-		line = "Searched for " + first(s("pattern"))
-	case "Glob":
-		line = "Looked for " + first(s("pattern"))
-	case "Agent", "Task":
-		line = "Started an agent: " + s("description")
-	case "WebFetch":
-		host := s("url")
-		if u, err := url.Parse(host); err == nil && u.Host != "" {
-			host = u.Host
-		}
-		line = "Fetched " + host
-	case "WebSearch":
-		line = "Searched the web for " + s("query")
-	case "Skill":
-		line = "Used the skill " + s("skill")
-	case "TodoWrite":
-		line = "Updated the todo list"
-	case "AskUserQuestion":
-		line = "Asked a question"
-		if qs, ok := input["questions"].([]any); ok && len(qs) > 0 {
-			if q, ok := qs[0].(map[string]any); ok {
-				if t, _ := q["question"].(string); strings.TrimSpace(t) != "" {
-					line = "Asked: " + first(strings.TrimSpace(t))
-				}
-			}
-		}
-	case "EnterPlanMode":
-		line = "Started planning"
-	case "ExitPlanMode":
-		line = "Presented the plan"
-	default:
-		name := tool
-		if strings.HasPrefix(tool, "mcp__") {
-			if parts := strings.SplitN(tool, "__", 3); len(parts) == 3 {
-				name = parts[1] + ": " + parts[2]
-			}
-		}
-		line = "Used " + name
-	}
-	return cut(strings.TrimRight(line, " :"), MaxLine)
+	return append(append([]Item(nil), out[drop:]...), items[len(items)-last:]...)
 }
 
 func cut(s string, n int) string {

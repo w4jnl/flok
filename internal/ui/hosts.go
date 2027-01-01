@@ -25,6 +25,7 @@ import (
 	"github.com/w4jnl/flok/internal/remote"
 	"github.com/w4jnl/flok/internal/remote/proto"
 	"github.com/w4jnl/flok/internal/snapshot"
+	"github.com/w4jnl/flok/internal/tmux"
 )
 
 // Remote hosts in the sidebar. The local poller stays the authority for the local server; every
@@ -771,11 +772,7 @@ func (m Model) notifyFront(host string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		args := []string{"display-message"}
-		if tty != "" {
-			args = append(args, "-c", tty)
-		}
-		_, _ = inner.Run(append(args, text)...)
+		_ = tmux.Message(inner, tty, text)
 		return nil
 	}
 }
@@ -786,7 +783,11 @@ func (m Model) runKeyCommand(cmd string) {
 	if m.d.Bin == "" || !remote.IsKeyCommand(cmd) {
 		return
 	}
-	if err := startDetached(m.d.Bin, strings.Fields(cmd)...); err != nil {
+	args := strings.Fields(cmd)
+	if cmd == "log" {
+		args = append(args, "--open")
+	}
+	if err := startDetached(m.d.Bin, args...); err != nil {
 		m.debugf("key %s: %v", cmd, err)
 	}
 }

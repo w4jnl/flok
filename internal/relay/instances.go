@@ -47,6 +47,7 @@ type instance struct {
 type outcome struct {
 	errText string
 	lost    bool
+	log     json.RawMessage // the answer to a log frame
 }
 
 // send queues a frame for the instance's current link. A full queue is a link that does not keep
@@ -298,7 +299,9 @@ func (s *Server) serveLink(ctx context.Context, conn frameConn, remote, how stri
 				s.feed(in, gen, *f.Feed)
 			}
 		case wire.TypeAck:
-			s.ack(in, f.ID, f.Error)
+			s.ack(in, f.ID, outcome{errText: f.Error})
+		case wire.TypeLog:
+			s.ack(in, f.ID, outcome{log: f.LogPage})
 		case wire.TypePhone:
 			if f.Phone != nil && hasFeature(hello.Hello.Features, wire.FeaturePhone) {
 				s.phoneOp(in, gen, f.ID, *f.Phone)
@@ -606,7 +609,7 @@ func (s *Server) screen(in *instance, gen uint64, sc wire.Screen) {
 }
 
 // feed forwards a pane's feed frame to the apps that look at the pane and keeps the feed so
-// far (a Reset replaces it, items are added up to feed.MaxItems), so the next app that looks
+// far (a Reset replaces it, items are added up to feed.MaxItems, feed.Keep), so the next app that looks
 // gets it at once as a Reset.
 func (s *Server) feed(in *instance, gen uint64, f feed.Feed) {
 	s.mu.Lock()
@@ -625,10 +628,7 @@ func (s *Server) feed(in *instance, gen uint64, f feed.Feed) {
 			c.Items = append([]feed.Item(nil), f.Items...)
 			in.feeds[f.Pane] = &c
 		} else {
-			kept.Items = append(kept.Items, f.Items...)
-			if n := len(kept.Items) - feed.MaxItems; n > 0 {
-				kept.Items = append([]feed.Item(nil), kept.Items[n:]...)
-			}
+			kept.Items = feed.Keep(append(kept.Items, f.Items...))
 			if f.Note != "" {
 				kept.Note = f.Note
 			}
@@ -642,13 +642,13 @@ func (s *Server) feed(in *instance, gen uint64, f feed.Feed) {
 	}
 }
 
-func (s *Server) ack(in *instance, id, errText string) {
+func (s *Server) ack(in *instance, id string, out outcome) {
 	s.mu.Lock()
 	ch := in.pending[id]
 	delete(in.pending, id)
 	s.mu.Unlock()
 	if ch != nil {
-		ch <- outcome{errText: errText}
+		ch <- out
 	}
 }
 

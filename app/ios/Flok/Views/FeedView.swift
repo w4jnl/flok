@@ -122,13 +122,28 @@ struct FeedRow: View {
 
     private var prompt: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("You").font(.caption2.weight(.semibold)).foregroundStyle(Palette.cyan)
+            HStack(alignment: .firstTextBaseline) {
+                Text(item.from.map { "From \($0)" } ?? "You").font(.caption2.weight(.semibold)).foregroundStyle(tint).lineLimit(1)
+                Spacer(minLength: 8)
+                if let at = item.at {
+                    Text(Self.time(at)).font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
             Text(item.text).font(.callout).textSelection(.enabled)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.cyan.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
         .padding(.top, 6)
+    }
+
+    /// The user's own prompts stand out from those other agents sent.
+    private var tint: Color { item.from == nil ? Palette.cyan : Palette.purple }
+
+    /// The time of a prompt, with the day when it is not today's.
+    nonisolated static func time(_ at: Date, calendar: Calendar = .current, now: Date = .now) -> String {
+        if calendar.isDate(at, inSameDayAs: now) { return at.formatted(date: .omitted, time: .shortened) }
+        return at.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
     }
 
     private var tool: some View {

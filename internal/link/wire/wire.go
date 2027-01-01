@@ -6,6 +6,7 @@
 package wire
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/w4jnl/flok/internal/answer"
@@ -16,8 +17,8 @@ import (
 // Proto is the protocol version an instance's hello carries.
 const Proto = 1
 
-// Frame types. Instance to relay: hello, snap, event, screen, ack, bye, phone, enroll, tenant.
-// Relay to instance: answer, seen, subscribe, phone, enroll, tenant. Relay to app: instances, instance, event, screen, ack. App to
+// Frame types. Instance to relay: hello, snap, event, screen, feed, log, ack, bye, phone, enroll, tenant.
+// Relay to instance: answer, seen, subscribe, log, phone, enroll, tenant. Relay to app: instances, instance, event, screen, ack. App to
 // relay: answer, seen, subscribe. Ping/pong are WebSocket control frames, not these. Inside the
 // encrypted link (/link/tls) the instance's first frame is auth with its token, and the relay
 // answers auth (go on) or error (refused) before the hello.
@@ -28,6 +29,7 @@ const (
 	TypeEvent     = "event"
 	TypeScreen    = "screen"
 	TypeFeed      = "feed" // instance to relay to app: a subscribed pane's feed (feed.Feed): a Reset with the items so far, then what was added
+	TypeLog       = "log"  // relay to instance: a question about a pane's session log (ID = the request); instance to relay: the answer under that ID
 	TypeAck       = "ack"
 	TypeBye       = "bye" // instance to relay, before it closes on purpose: Reason says why ("off")
 	TypeAnswer    = "answer"
@@ -52,8 +54,10 @@ type Frame struct {
 	Screen   *Screen            `json:"screen,omitempty"`
 	Feed     *feed.Feed         `json:"feed,omitempty"`
 	Answer   *answer.Answer     `json:"answer,omitempty"`
-	Pane     string             `json:"pane,omitempty"` // seen / subscribe: a pane ref (%12, beta:%12)
-	On       bool               `json:"on,omitempty"`   // subscribe: start (true) or stop streaming the pane's screen
+	Log      *LogQuery          `json:"log,omitempty"`      // log, to the instance
+	LogPage  json.RawMessage    `json:"log_page,omitempty"` // log, from the instance: sessionlog.Answer, which the relay passes on unread
+	Pane     string             `json:"pane,omitempty"`     // seen / subscribe: a pane ref (%12, beta:%12)
+	On       bool               `json:"on,omitempty"`       // subscribe: start (true) or stop streaming the pane's screen
 	Error    string             `json:"error,omitempty"`
 	Token    string             `json:"token,omitempty"`  // auth: the instance token, only ever inside the tunnel
 	Admin    string             `json:"admin,omitempty"`  // auth: an admin token presented besides the instance's own ([link] admin), only ever inside the tunnel
@@ -191,6 +195,16 @@ type Screen struct {
 	Text string `json:"text"`
 }
 
+// LogQuery is what the app asks of an agent's session log: a page of turns, the one before a
+// turn, or one turn in full. Cursors and the tag are the instance's own words, handed back.
+type LogQuery struct {
+	Pane   string `json:"pane"`
+	Before string `json:"before,omitempty"`
+	Turn   string `json:"turn,omitempty"`
+	Tag    string `json:"tag,omitempty"` // of the answer the app has: nothing new comes back as "same"
+	N      int    `json:"n,omitempty"`
+}
+
 // ByeOff: the link was switched off on the instance (flok link off); it stays away until it is
 // switched on again, which is not an outage.
 const ByeOff = "off"
@@ -220,10 +234,11 @@ const (
 	FeatureForm     = "form"      // an answer may fill a question form (answer.Answer.Form): the instance types the choices into the agent's form
 	FeatureExpect   = "expect"    // checks an answer's expect and refuses it when the agent moved on
 	FeatureFeed     = "feed"      // streams a subscribed pane's feed (feed frames) besides its screen
+	FeatureLog      = "log"       // answers questions about an agent's session log (log frames)
 )
 
 // InstanceFeatures is what this flok's link advertises.
-var InstanceFeatures = []string{FeatureAnswer, FeatureScreen, FeatureLongText, FeatureFiles, FeaturePhone, FeatureEnroll, FeatureForm, FeatureFeed, FeatureExpect}
+var InstanceFeatures = []string{FeatureAnswer, FeatureScreen, FeatureLongText, FeatureFiles, FeaturePhone, FeatureEnroll, FeatureForm, FeatureFeed, FeatureExpect, FeatureLog}
 
 // MaxFrame bounds one frame from an instance (a snapshot of a busy site is a few hundred KB).
 const MaxFrame = 8 << 20

@@ -258,6 +258,29 @@ func TestRelayEndToEnd(t *testing.T) {
 	if code, out := api(t, srv, "dev-tok", "POST", "/api/answer", map[string]any{"instance": "home", "pane": "%9", "text": "y"}); code != http.StatusBadGateway || out["error"] != "no agent in pane %9" {
 		t.Fatalf("refused answer: %d %v", code, out)
 	}
+	// the session log: the question reaches the instance, its answer the app, byte for byte
+	go func() {
+		c := <-cmds
+		if c.Kind != "log" || c.Pane != "beta:%2" || c.Log.Before != "s@1.x" || c.Log.Tag != "t" || c.Log.N != 100 {
+			t.Errorf("log command: %+v", c)
+		}
+		cl.Log(c.ID, json.RawMessage(`{"tag":"t2","page":{"turns":[{"cursor":"s@0.a","new":"field"}]}}`))
+	}()
+	if code, out := api(t, srv, "dev-tok", "GET", "/api/log?instance=home&pane=beta:%252&before=s@1.x&tag=t&n=5000", nil); code != 200 || fmt.Sprint(out["page"]) != "map[turns:[map[cursor:s@0.a new:field]]]" {
+		t.Fatalf("log: %d %v", code, out)
+	}
+	go func() { c := <-cmds; cl.Ack(c.ID, "beta is not connected") }()
+	if code, out := api(t, srv, "dev-tok", "GET", "/api/log?instance=home&pane=%251", nil); code != http.StatusBadGateway || out["error"] != "beta is not connected" {
+		t.Fatalf("refused log: %d %v", code, out)
+	}
+	for _, q := range []string{"instance=home", "instance=home&pane=x", "instance=home&pane=%251&n=-1", "instance=home&pane=%251&n=a", "instance=home&pane=%251&turn=" + strings.Repeat("x", 600)} {
+		if code, _ := api(t, srv, "dev-tok", "GET", "/api/log?"+q, nil); code != http.StatusBadRequest {
+			t.Errorf("log %.60s: %d", q, code)
+		}
+	}
+	if code, _ := api(t, srv, "wrong", "GET", "/api/log?instance=home&pane=%251", nil); code != http.StatusUnauthorized {
+		t.Errorf("log without a token: %d", code)
+	}
 	// a bad key never reaches the instance
 	if code, _ := api(t, srv, "dev-tok", "POST", "/api/answer", map[string]any{"instance": "home", "pane": "%1", "keys": []string{"F12"}}); code != http.StatusBadRequest {
 		t.Fatalf("bad key: %d", code)

@@ -20,6 +20,8 @@ flok tenant list | show <name> | approve <code> --tenant <name> | rename <name> 
 flok status [--json]        one-shot dump of sessions and agents
 flok jump | next | prev     navigation, used by the bindings           [--client <tty>]
 flok menu agents|sessions|servers   a tmux menu over the work pane (prefix A / S / @), 1-9 picks
+flok log [pane] [--open] [--print [-n <turns>]]   the log of an agent's session (%12, beta:%12, default the one in front): prompts
+                            with times, answers in a line (prefix v; --open: a popup over the work pane; --print: as text)
 flok last session|window|pane|agent|server   back to the previous one ([keys.map] binds your keys)
 flok toggle | hide | focus  sidebar layout and keyboard focus
 flok goto [pane] [--no-focus]   switch to an agent pane (%12 here, beta:%12 on a host) and bring the
@@ -158,7 +160,7 @@ backoff_max_s = 30          # reconnect backoff 1, 2, 4 … up to this many seco
 multiplex = true            # one ControlMaster connection per host, shared by the data channel,
                             # tmux calls and the work pane (sockets under the state dir)
 session = "main"            # a host whose tmux is not running gets this session from its work pane
-keys = true                 # bind flok's keys (prefix b B g o a u U, the menus A S @, N P O F1…F9) in a
+keys = true                 # bind flok's keys (prefix b B g o a u U v, the menus A S @, N P O F1…F9) in a
                             # host's tmux while connected
 prefix = true               # a connected host's tmux also takes your local prefix; its own moves to prefix2, so
                             # both work there, and it comes back on disconnect
@@ -237,6 +239,7 @@ brand = "#12999D"
 | `~/.local/state/flok/names.json` | row names chosen with `n`, by pane (`%12`, `beta:%12`) |
 | `~/.local/state/flok/events.log` | every hook event with the resulting state, every command from the phone, and a host's session record nt refused (JSON lines) |
 | `~/.local/state/flok/sessions/` | one journal per agent session, what its report in nt is made of; ended ones go after 14 days |
+| `~/.local/state/flok/cleared/` | per session begun with a `/clear`, the one before it, so that `flok log` goes on across it; swept when that session's file is gone |
 | `~/.local/state/flok/notes-importer.json` | on a served host: the flok that imports its session reports, and when it was last seen |
 | `~/.local/state/flok/hosts/<name>/notes-cursor` | the newest record imported from that host; the host resends what changed after it |
 | `~/.local/state/flok/runtime.json` | the running outer session: panes, sockets, client tty, terminal app |

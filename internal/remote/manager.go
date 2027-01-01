@@ -259,11 +259,7 @@ func (m *Manager) Notify(host, text string) {
 		_ = send(proto.Frame{Type: proto.TypeNotify, Text: text})
 	case cmds != nil:
 		_ = c.enqueue(cmds, func() {
-			args := []string{"display-message"}
-			if tty := p.Snap().Focus.ClientTTY; tty != "" {
-				args = append(args, "-c", tty)
-			}
-			_, _ = client.Run(append(args, text)...)
+			_ = tmux.Message(client, p.Snap().Focus.ClientTTY, text)
 		})
 	}
 }

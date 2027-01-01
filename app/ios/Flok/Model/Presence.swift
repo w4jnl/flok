@@ -98,10 +98,11 @@ struct PermissionPrompt: Equatable, Sendable {
 enum PaneChooser {
     /// The user's switch during this visit, else the screen while a permission is asked (the
     /// feed leaves the command out), else what they chose here before, else the setting.
-    static func pick(hasFeed: Bool, thisVisit: AgentPane?, askedAtOpen: Bool, remembered: AgentPane?, openOnScreen: Bool) -> AgentPane {
+    static func pick(hasFeed: Bool, hasLog: Bool = false, thisVisit: AgentPane?, askedAtOpen: Bool, remembered: AgentPane?, openOnScreen: Bool) -> AgentPane {
         if !hasFeed { return .screen }
-        if let thisVisit { return thisVisit }
+        let there = { (p: AgentPane?) in p == .log && !hasLog ? nil : p } // an older flok has no log
+        if let p = there(thisVisit) { return p }
         if askedAtOpen { return .screen }
-        return remembered ?? (openOnScreen ? .screen : .feed)
+        return there(remembered) ?? (openOnScreen ? .screen : .feed)
     }
 }

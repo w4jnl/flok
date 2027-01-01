@@ -64,8 +64,10 @@ struct AgentView: View {
     /// agent has none (a note alone: Copilot, no hooks, a plain-mode host). Without one the
     /// screen is all there is, and the switch stays out of the way.
     private var hasFeed: Bool { (found?.0.sendsFeed ?? false) && relay.feeds[target]?.empty != true }
+    /// The log is read from what the feed is read from: an agent without the one has not the other.
+    private var hasLog: Bool { hasFeed && (found?.0.answersLog ?? false) }
     private var shownPane: AgentPane {
-        PaneChooser.pick(hasFeed: hasFeed, thisVisit: paneThisVisit, askedAtOpen: askedAtOpen ?? (found?.1.asksPermission ?? false),
+        PaneChooser.pick(hasFeed: hasFeed, hasLog: hasLog, thisVisit: paneThisVisit, askedAtOpen: askedAtOpen ?? (found?.1.asksPermission ?? false),
                          remembered: settings.pane(for: target.key).flatMap(AgentPane.init(rawValue:)), openOnScreen: settings.openOnScreen)
     }
 
@@ -93,6 +95,8 @@ struct AgentView: View {
                 switch shownPane {
                 case .feed:
                     FeedView(state: relay.feeds[target]) { typing = false } // a tap puts the keyboard away
+                case .log:
+                    LogView(target: target) { typing = false }.id(target)
                 case .screen:
                     ScreenView(text: relay.screens[target], fontSize: settings.fontSize, wrap: settings.wrapLines, onZoom: { settings.fontSize = $0 })
                         .onTapGesture { typing = false }
@@ -401,14 +405,16 @@ struct AgentView: View {
         .padding(.horizontal, 12)
     }
 
-    /// Feed or screen. The default follows the setting and what the instance sends.
+    /// Feed, log or screen. The default follows the setting and what the instance sends; the log
+    /// is never the default.
     private var paneSwitch: some View {
         Picker("View", selection: Binding(get: { shownPane }, set: { paneThisVisit = $0; settings.setPane($0.rawValue, for: target.key) })) {
             Image(systemName: "text.alignleft").tag(AgentPane.feed).accessibilityLabel("Feed")
+            if hasLog { Image(systemName: "list.bullet.rectangle").tag(AgentPane.log).accessibilityLabel("Log") }
             Image(systemName: "terminal").tag(AgentPane.screen).accessibilityLabel("Screen")
         }
         .pickerStyle(.segmented)
-        .frame(width: 92)
+        .frame(width: hasLog ? 132 : 92)
     }
 
     private var textMenu: some View {
@@ -884,8 +890,9 @@ struct FollowWatch: ViewModifier {
     }
 }
 
-/// The two views of an agent: its feed (what was said and done) and its screen (the terminal).
-enum AgentPane: String, Hashable { case feed, screen }
+/// The views of an agent: its feed (what was said and done), its log (the prompts with their
+/// times, the answers in a line) and its screen (the terminal).
+enum AgentPane: String, Hashable { case feed, log, screen }
 
 struct KeyBar: View {
     struct Key: Identifiable {

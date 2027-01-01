@@ -1,11 +1,13 @@
 package relay
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -111,6 +113,9 @@ const (
 // waitFor is how long an answer waits for its ack: AnswerWait, longer with what it carries.
 func (s *Server) waitFor(f wire.Frame) time.Duration {
 	wait := s.cfg.AnswerWait
+	if f.Type == wire.TypeLog {
+		return max(wait, logWait)
+	}
 	a := f.Answer
 	if a == nil || a.Form == nil && len(a.Files) == 0 {
 		return wait
@@ -126,6 +131,12 @@ func (s *Server) waitFor(f wire.Frame) time.Duration {
 // request forwards an answer or a seen mark to an instance and waits for its outcome: nil, a
 // refusal (nothing was done), or an unconfirmedError.
 func (s *Server) request(t *tenant, instance string, f wire.Frame) error {
+	_, err := s.ask(t, instance, f)
+	return err
+}
+
+// ask is request with what the instance answered.
+func (s *Server) ask(t *tenant, instance string, f wire.Frame) (outcome, error) {
 	s.mu.Lock()
 	in := t.instances[instance]
 	if in == nil || !in.online {
@@ -134,7 +145,7 @@ func (s *Server) request(t *tenant, instance string, f wire.Frame) error {
 			why = gone(in)
 		}
 		s.mu.Unlock()
-		return errors.New(why)
+		return outcome{}, errors.New(why)
 	}
 	in.nextID++
 	id := fmt.Sprintf("%d-%d", in.gen, in.nextID)
@@ -142,7 +153,7 @@ func (s *Server) request(t *tenant, instance string, f wire.Frame) error {
 	f.ID = id
 	if !in.send(f) {
 		s.mu.Unlock()
-		return errors.New("not sent: " + instance + " is not keeping up, try again")
+		return outcome{}, errors.New("not sent: " + instance + " is not keeping up, try again")
 	}
 	in.pending[id] = ch
 	s.mu.Unlock()
@@ -152,18 +163,18 @@ func (s *Server) request(t *tenant, instance string, f wire.Frame) error {
 	case out := <-ch:
 		switch {
 		case out.lost:
-			return unconfirmedError{instance: instance}
+			return out, unconfirmedError{instance: instance}
 		case strings.HasPrefix(out.errText, answer.Unconfirmed):
-			return unconfirmedError{instance: instance, text: out.errText}
+			return out, unconfirmedError{instance: instance, text: out.errText}
 		case out.errText != "":
-			return errors.New(out.errText)
+			return out, errors.New(out.errText)
 		}
-		return nil
+		return out, nil
 	case <-timeout.C:
 		s.mu.Lock()
 		delete(in.pending, id)
 		s.mu.Unlock()
-		return unconfirmedError{instance: instance}
+		return outcome{}, unconfirmedError{instance: instance}
 	}
 }
 
@@ -374,6 +385,48 @@ func (s *Server) unsubscribeLocked(t *tenant, name, pane string) {
 	}
 	if len(in.subs) == 0 && !in.online && in.rec == nil && in.hello.Name == "" { // it was only remembered for this
 		delete(t.instances, name)
+	}
+}
+
+// logWait bounds how long GET /api/log waits for an instance, which may ask a host of its own;
+// maxLogTurns is the most turns a page may be asked for, maxLogWord a cursor's or a tag's length.
+const (
+	logWait     = 15 * time.Second
+	maxLogTurns = 100
+	maxLogWord  = 512
+)
+
+// handleLog passes a question about an agent's session log on to its instance and the answer
+// back, as it is: the relay neither reads nor keeps any of it.
+func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
+	v := r.URL.Query()
+	inst := v.Get("instance")
+	q := wire.LogQuery{Pane: v.Get("pane"), Before: v.Get("before"), Turn: v.Get("turn"), Tag: v.Get("tag")}
+	n, err := strconv.Atoi(cmp.Or(v.Get("n"), "0"))
+	if inst == "" || !paneRef(q.Pane) || err != nil || n < 0 || max(len(q.Before), len(q.Turn), len(q.Tag)) > maxLogWord {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "instance and pane (%12, beta:%12) are needed; before, turn, tag and n as the answers gave them"})
+		return
+	}
+	q.N = min(n, maxLogTurns)
+	t := callerOf(r).t
+	s.mu.Lock()
+	in := t.instances[inst]
+	old := in != nil && in.online && !hasFeature(in.hello.Features, wire.FeatureLog)
+	s.mu.Unlock()
+	if old {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the flok on " + inst + " is too old for the log: update it"})
+		return
+	}
+	out, err := s.ask(t, inst, wire.Frame{Type: wire.TypeLog, Log: &q})
+	switch {
+	case errors.As(err, new(unconfirmedError)): // only a read: nothing to be in doubt about
+		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"error": "no answer from " + inst + " in time"})
+	case err != nil:
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+	case len(out.log) == 0:
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": inst + " sent no log"})
+	default:
+		writeJSON(w, http.StatusOK, out.log)
 	}
 }
 

@@ -49,12 +49,7 @@ func navSnapshot(cfg config.Config, tty string) (merge.Snapshot, tmux.Client, er
 
 // message puts text on the inner client's status line; an error says nobody saw it.
 func message(c tmux.Client, tty, text string) error {
-	args := []string{"display-message"}
-	if tty != "" {
-		args = append(args, "-c", tty)
-	}
-	_, err := c.Run(append(args, "flok: "+text)...)
-	return err
+	return tmux.Message(c, tty, "flok: "+text)
 }
 
 // refuse says why a command did nothing, where the user looks: on the status line for a key

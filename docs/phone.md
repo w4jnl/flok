@@ -16,13 +16,14 @@ or a home NAT needs nothing opened: outbound HTTPS is enough, and `HTTPS_PROXY` 
 The instance streams what the sidebar publishes anyway (the same view the menu bar reads,
 remote hosts included), the user-facing transitions, and, while the phone looks at a pane,
 its screen and its feed (the session read from the agent's transcript: prompts, answers and
-one line per tool, never a tool's input or output). Back come three things, nothing else: an **answer** (text, a few named keys and
+one line per tool, never a tool's input or output). Back come four things, nothing else: an **answer** (text, a few named keys and
 perhaps some files for an agent pane: a short line is typed with `send-keys`, a long or
 multi-line text pasted through a tmux buffer as one bracketed paste, files saved under the
 state dir in `attach/` and typed as their paths, which the agent reads; the keys are an
 allowlist, text is at most 8000 printable characters, at most six files of 4 MB, images or
 PDFs, only agent panes qualify, every command lands in `events.log` by size and file name,
-never the text), a **seen** mark, and a **subscription** to a pane (its screen and feed). Agents on the
+never the text), a **seen** mark, a **subscription** to a pane (its screen and feed), and a question for an
+agent's **session log**, answered from its transcript. Agents on the
 instance's remote hosts are answered the same way, through the main instance (full mode: the
 host's `flok serve` types it, with its own check, and keeps the files in its own state dir;
 plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/attach` there).
@@ -85,12 +86,21 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   tests`, `Read notes.go`, `Edited model.go`, with nothing of the tools' input or output (a compaction
   is one line, `Context compacted`; the summary Claude writes itself stays out). It
   is the session as the claude.ai app would show it: readable on a phone, reflowed to its
-  width, scrolling back through the whole session, following the end while you are there.
+  width, following the end while you are there. Your prompts carry their time, those another agent
+  sent its name. It holds the newest 80 entries; when a long answer fills it, its oldest tool
+  lines go before the prompts do. For the whole session there is the log (next).
   flok reads it from Claude Code's own transcript file on the Mac the agent runs on (the hook
-  names it), so nothing is guessed from the terminal. The switch at the top (⁝≡ / >_) shows
-  the **screen** instead, and the phone remembers the choice for that agent; Settings › Agent
+  names it), so nothing is guessed from the terminal. The switch at the top shows
+  the **log** or the **screen** instead, and the phone remembers the choice for that agent; Settings › Agent
   makes the screen the default for the rest. A Copilot agent, a pane without
   hooks and a plain-mode host have no feed: such an agent opens on its screen, without the switch.
+- **The log**: every prompt of the session with its time, the agent's answer in a line or two
+  under it, how long it took and how many tools it ran; the newest at the bottom, *Earlier
+  prompts* at the top. Prompts from other agents carry their name, a `/clear` is a line and not
+  an end. A tap opens the turn in full, the arrows there go to the one before or after. It is the
+  [terminal's log](keys.md#the-session-log), read on the agent's machine while you look: the relay
+  passes it on and keeps nothing. Needs a flok, a relay and an app that know it; the button is not
+  there otherwise.
 - **The screen**: its live terminal (the pane's text, refreshed while you look; a pinch zooms it,
   long lines wrap: prose at words, a divider cut to the width rather than folded, a table kept
   whole in a strip that scrolls sideways, the right edge of a box wider than the phone left
@@ -170,6 +180,7 @@ POST /api/seen     {"instance","pane"}
 GET  /api/screen?instance=…&pane=…                  one look at a pane's screen
 POST /api/devices  {"token","name","sandbox"}       register a phone for pushes (DELETE /api/devices/<token>)
 PUT  /api/devices/<token>/prefs | /activity         its notification settings, its Live Activity tokens
+GET  /api/log?instance=…&pane=…                     a page of an agent's session log, or one turn in full
 GET  /api/ws                                        the live stream: instances, instance, event, screen; subscribe / answer / seen in
 ```
 

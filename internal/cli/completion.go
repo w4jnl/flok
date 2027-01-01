@@ -36,6 +36,7 @@ var commands = []command{
 	{"install", "config, agent hooks, a starter tmux.conf; --remove takes the hooks out again", []string{"--config", "--claude", "--copilot", "--tmux-conf", "--tmux", "--tmux-resurrect", "--remove"}, ""},
 	{"host", "manage remote tmux servers (add, set, remove, connect, disconnect, list, status, front)", nil, "…"},
 	{"menu", "a tmux menu of the agents, sessions or servers over the work pane (prefix A / S / @)", nil, "agents|sessions|servers"},
+	{"log", "the log of an agent session: every prompt with its time and the answer in a line", []string{"--open", "--print"}, "[%12|beta:%12]"},
 	{"last", "back to the previous session, window, pane, agent or server", nil, "session|window|pane|agent|server"},
 	{"completion", "print a shell completion script", nil, "bash|zsh"},
 	{"version", "print the version", nil, ""},

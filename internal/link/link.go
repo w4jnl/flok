@@ -62,10 +62,11 @@ type Status struct {
 // paired with the code that frame asked for; Error is what the relay said instead.
 type Command struct {
 	ID     string
-	Kind   string // answer | seen | subscribe | phone | enroll | tenant | reset
+	Kind   string // answer | seen | subscribe | log | phone | enroll | tenant | reset
 	Answer answer.Answer
 	Pane   string
 	On     bool
+	Log    wire.LogQuery
 	Phone  *wire.Phone
 	Enroll *wire.Enroll // the relay's reply to flok link approve | list | forget
 	Tenant *wire.Tenant // the relay's reply to flok tenant
@@ -420,6 +421,11 @@ func (c *Client) request(f wire.Frame) {
 	c.kick()
 }
 
+// Log answers a question about a session log; an error goes as the request's Ack.
+func (c *Client) Log(id string, page json.RawMessage) {
+	c.request(wire.Frame{Type: wire.TypeLog, ID: id, LogPage: page})
+}
+
 // Ack reports an answer's outcome to the relay (and through it, the phone).
 func (c *Client) Ack(id, errText string) {
 	if id == "" {
@@ -459,9 +465,10 @@ func (c *Client) trim() {
 	}
 }
 
-// dropFeedsLocked takes the feed frames out of the queue; the caller holds c.mu.
+// dropFeedsLocked takes the feed frames out of the queue, and the log pages, whose asker is
+// gone with the connection; the caller holds c.mu.
 func (c *Client) dropFeedsLocked() {
-	c.queue = slices.DeleteFunc(c.queue, func(f wire.Frame) bool { return f.Type == wire.TypeFeed })
+	c.queue = slices.DeleteFunc(c.queue, func(f wire.Frame) bool { return f.Type == wire.TypeFeed || f.Type == wire.TypeLog })
 }
 
 func (c *Client) kick() {
@@ -675,6 +682,10 @@ func (c *Client) session(ctx context.Context) (State, string) {
 			case wire.TypeSubscribe:
 				if f.Pane != "" {
 					c.command(sctx, Command{Kind: "subscribe", Pane: f.Pane, On: f.On})
+				}
+			case wire.TypeLog:
+				if f.ID != "" && f.Log != nil {
+					c.command(sctx, Command{ID: f.ID, Kind: "log", Pane: f.Log.Pane, Log: *f.Log})
 				}
 			case wire.TypePhone:
 				if f.ID != "" && (f.Phone != nil || f.Error != "") {

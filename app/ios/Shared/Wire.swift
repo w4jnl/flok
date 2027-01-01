@@ -90,12 +90,15 @@ struct InstanceState: Decodable, Sendable, Identifiable {
     var takesForms: Bool { features?.contains(Feature.form) ?? false }
     /// Whether a subscription brings an agent's feed besides its screen.
     var sendsFeed: Bool { features?.contains(Feature.feed) ?? false }
+    /// Whether it answers questions about an agent's session log.
+    var answersLog: Bool { features?.contains(Feature.log) ?? false }
 
     enum Feature {
         static let longText = "long-text"
         static let files = "files"
         static let form = "form"
         static let feed = "feed"
+        static let log = "log"
     }
 }
 
@@ -250,6 +253,8 @@ struct FeedItem: Decodable, Sendable, Identifiable, Equatable {
     var at: Date?
     var text: String
     var tool: String?
+    /// A prompt another agent sent: its name. Nil for the user's own.
+    var from: String?
 
     enum Kind {
         static let prompt = "prompt"

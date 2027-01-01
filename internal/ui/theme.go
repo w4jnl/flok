@@ -16,6 +16,7 @@ type Theme struct {
 	Working, Blocked, Done, Idle                                                 lipgloss.Color
 	Brand                                                                        lipgloss.Color // wordmark / rail mark accent
 	CommentOnLine                                                                lipgloss.Color // Comment, readable on CurrentLine
+	CommentText                                                                  lipgloss.Color // Comment, readable on BG: for text to be read, not a hint beside it
 }
 
 // minContrast is WCAG's ratio for body text.
@@ -116,6 +117,7 @@ func NewTheme(c config.Palette) Theme {
 		return lipgloss.Color(name)
 	}
 	t.CommentOnLine = readable(t.Comment, t.FG, t.CurrentLine)
+	t.CommentText = readable(t.Comment, t.FG, t.BG)
 	t.Working = tok(c.Working, t.Cyan)
 	t.Blocked = tok(c.Blocked, t.Orange)
 	t.Done = tok(c.Done, t.Green)
