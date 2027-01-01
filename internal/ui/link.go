@@ -1,8 +1,9 @@
 package ui
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
-	"github.com/w4jnl/flok/internal/feed"
 	"os"
 	"time"
 
@@ -10,12 +11,14 @@ import (
 
 	"github.com/w4jnl/flok/internal/agent"
 	"github.com/w4jnl/flok/internal/answer"
+	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/hosts"
 	"github.com/w4jnl/flok/internal/link"
 	"github.com/w4jnl/flok/internal/link/wire"
 	"github.com/w4jnl/flok/internal/poller"
 	"github.com/w4jnl/flok/internal/remote"
 	"github.com/w4jnl/flok/internal/remote/proto"
+	"github.com/w4jnl/flok/internal/sessionlog"
 	"github.com/w4jnl/flok/internal/state"
 	"github.com/w4jnl/flok/internal/tmux"
 )
@@ -238,6 +241,8 @@ func (m *Model) linkCommand(c link.Command) tea.Cmd {
 		m.logLink("seen", agent.PaneRef{Host: a.Host, ID: a.PaneID}.String(), "", nil)
 		m.linker.Ack(c.ID, "")
 		return nil
+	case "log":
+		return m.logCmd(c)
 	case "answer":
 		a, ok := m.agentByRef(c.Pane)
 		if !ok {
@@ -286,6 +291,49 @@ func (m *Model) linkCommand(c link.Command) tea.Cmd {
 	}
 	m.debugf("link: command %q ignored", c.Kind)
 	return nil
+}
+
+// logWaitLink bounds the reading for the phone, a little less than the relay waits for it.
+const logWaitLink = 12 * time.Second
+
+// logCmd answers a question about an agent's session log off the loop: from the files here, or
+// from the flok on the agent's host.
+func (m *Model) logCmd(c link.Command) tea.Cmd {
+	a, ok := m.agentByRef(c.Pane)
+	switch {
+	case !ok:
+		m.linker.Ack(c.ID, "no agent in pane "+c.Pane)
+		return nil
+	case m.d.Store == nil:
+		m.linker.Ack(c.ID, "no log here")
+		return nil
+	}
+	read, err := sessionlog.ReaderFor(m.d.Cfg.Hosts, m.d.Store, m.hostSet, agent.PaneRef{Host: a.Host, ID: a.PaneID})
+	if err != nil {
+		m.linker.Ack(c.ID, err.Error())
+		return nil
+	}
+	if why := m.notConnected(a.Host); why != "" {
+		m.linker.Ack(c.ID, why)
+		return nil
+	}
+	q, id, l := sessionlog.Query{Before: c.Log.Before, Turn: c.Log.Turn, Tag: c.Log.Tag, N: c.Log.N}, c.ID, m.linker
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), logWaitLink)
+		defer cancel()
+		ans, err := read(ctx, q)
+		if err != nil {
+			l.Ack(id, err.Error())
+			return nil
+		}
+		page, err := json.Marshal(ans)
+		if err != nil {
+			l.Ack(id, err.Error())
+			return nil
+		}
+		l.Log(id, page)
+		return nil
+	}
 }
 
 // answerDone reports an answer's outcome to the relay and the log; a typed answer counts as

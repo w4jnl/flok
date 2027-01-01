@@ -18,7 +18,7 @@ final class Settings {
     /// An agent opens on its screen rather than its feed (the feed when it has one, else the screen).
     var openOnScreen: Bool { didSet { defaults.set(openOnScreen, forKey: "openOnScreen") } }
     /// The feed/screen switch as the user last set it, per agent (`Target.key` → "feed" |
-    /// "screen"), so an agent opens the way it was left; newest last, the last `keptPanes` kept.
+    /// "log" | "screen"), so an agent opens the way it was left; newest last, the last `keptPanes` kept.
     private(set) var paneChoices: [PaneChoice] { didSet { defaults.set(try? JSONEncoder().encode(paneChoices), forKey: "paneChoices") } }
     static let keptPanes = 200
     /// Voice: tidy the dictated text with the on-device model, send it as soon as listening
@@ -145,5 +145,5 @@ final class Settings {
 /// One agent's remembered switch: which pane it opens on.
 struct PaneChoice: Codable, Equatable, Sendable {
     var key: String  // Target.key: "<instance>|<pane ref>"
-    var pane: String // AgentPane's raw value: feed | screen
+    var pane: String // AgentPane's raw value: feed | log | screen
 }

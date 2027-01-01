@@ -53,6 +53,7 @@ phone's key is as valid as an unlocked one's, and revoking stays `flok phone for
 | `PUT /api/devices/{token}/activity` | `{"start_token"?,"activities":[{"id","token","kind":"overview"\|"agent","instance"?,"pane"?}]}` | `{"ok":true}`: the device's Live Activity tokens, sent whole (below) |
 | `DELETE /api/devices/{token}` | | `{"ok":true}` |
 | `GET /api/screen?instance=…&pane=…` | | `{"pane","text"}`: one look at a pane (the relay subscribes, waits up to 4 s for the screen, lets go); 502 offline, 504 no screen in time |
+| `GET /api/log?instance=…&pane=…[&before=…\|&turn=…][&tag=…][&n=…]` | | `LogAnswer` (below): an agent's session log, read on its machine for this call; up to 15 s. 400 when that flok is too old, 502 offline or with the reason it cannot be read, 504 no answer in time |
 | `GET /api/ws` | WebSocket | the live stream |
 
 `/api/answer` waits for the instance to confirm, so a 200 means the keys were typed: up to 8 s, 30 s
@@ -173,8 +174,24 @@ listed from then on, offline without a `snap` until it links (again).
 `features` is what the instance's link can do: `answer`, `screen`, `long-text` (an answer's
 text may be long and multi-line), `files` (an answer may carry files), `form` (a question
 form may be answered as choices), `expect` (an answer's `expect` is checked), `feed` (a subscription brings the agent's feed besides its
-screen); absent for an older flok, which takes a one-line text of at most 200 characters and
+screen), `log` (answers `GET /api/log`; a relay that does not know the call leaves it out); absent for an older flok, which takes a one-line text of at most 200 characters and
 no files.
+
+`LogAnswer` is the log of a session: what was asked and when, with the answer in a line. The
+relay passes it on unread and keeps none of it.
+
+```
+{"kind","state"?,"reason"?,"tag"?,"same"?:true,"page"?:{"turns":[Turn…],"more"?:true},"detail"?:{"turn":Turn,"items":[Item…],"cut"?:true},"note"?}
+Turn = {"cursor","prompts":[{"at","from"?,"text"}],"reply"?,"later"?,"later_at"?,"ended"?,"state":"open"|"done"|"interrupted","tools"?,"doing"?,"cleared"?}
+```
+
+Turns are oldest first; without `before` the page is the newest `n` (40, at most 100), with it the
+turns before that cursor, and `more` says there are earlier ones. `turn` asks for one turn in full:
+its `items` are the feed's. Send the last answer's `tag` with a refresh: nothing new comes back as
+`same` without a page. Cursors and the tag are opaque. `from` is the agent that sent the prompt,
+absent for the user; `later` is what the agent said after its answer, when background work woke it;
+`cleared` marks a `/clear` just before the turn. The last turn is at work only when it is `open` and
+the answer's `state` is `working` or `blocked`. `note` says why there is no log.
 
 `off` (with `online` false) means the instance's link was switched off there (`flok link off`),
 on purpose: show it as *off*, quietly, not as *offline* (out of reach), and expect it back only

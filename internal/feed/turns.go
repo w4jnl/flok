@@ -94,6 +94,7 @@ const (
 	maxPrompt    = 600 // runes of a prompt in the log; the turn itself has it whole
 	maxGist      = 300
 	MaxTurnItems = 400
+	maxTurnText  = 512 << 10 // bytes of text in a turn in full
 )
 
 // lineFile is a Source over a file of JSON lines that is only ever added to.
@@ -204,6 +205,13 @@ func (l lineFile) Turn(ctx context.Context, path, cursor string) (Detail, error)
 	}
 	if len(d.Items) > MaxTurnItems {
 		d.Items, d.Cut = trim(d.Items), true
+	}
+	size := 0
+	for i := len(d.Items) - 1; i > 0; i-- {
+		if size += len(d.Items[i].Text); size > maxTurnText {
+			d.Items, d.Cut = append(d.Items[:1:1], d.Items[i+1:]...), true
+			break
+		}
 	}
 	d.Turn = b.turns[0].done()
 	return d, nil

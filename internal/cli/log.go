@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,7 +21,6 @@ import (
 	"github.com/w4jnl/flok/internal/hosts"
 	"github.com/w4jnl/flok/internal/keys"
 	"github.com/w4jnl/flok/internal/launcher"
-	"github.com/w4jnl/flok/internal/remote"
 	"github.com/w4jnl/flok/internal/sessionlog"
 	"github.com/w4jnl/flok/internal/snapshot"
 	"github.com/w4jnl/flok/internal/state"
@@ -191,77 +189,13 @@ func logName(snap snapshot.Snapshot, ref agent.PaneRef) string {
 	return name
 }
 
-type logRead = func(context.Context, sessionlog.Query) (sessionlog.Answer, error)
-
-// logReader asks this machine's files, or the flok on the pane's host over ssh: the files stay
-// where the agent is, and what is drawn is drawn here.
-func logReader(cfg config.Config, ref agent.PaneRef) (logRead, error) {
-	if ref.Host == "" {
-		st := state.New(config.StateDir())
-		return func(ctx context.Context, q sessionlog.Query) (sessionlog.Answer, error) {
-			q.Pane = ref.ID
-			return sessionlog.Read(ctx, st, q)
-		}, nil
-	}
+// logReader is the pane's reader, with the hosts as registered.
+func logReader(cfg config.Config, ref agent.PaneRef) (sessionlog.Reader, error) {
 	set, err := hosts.Load(config.StateDir())
-	if err != nil {
+	if err != nil && ref.Host != "" {
 		return nil, err
 	}
-	h, ok := set.Get(ref.Host)
-	if !ok {
-		return nil, fmt.Errorf("no host %s (flok host list)", ref.Host)
-	}
-	if h.Mode == hosts.ModePlain {
-		return nil, fmt.Errorf("%s is in plain mode: no flok there reads the sessions (flok host set %s --mode full)", h.Name, h.Name)
-	}
-	return func(ctx context.Context, q sessionlog.Query) (sessionlog.Answer, error) {
-		argv := remote.Argv(cfg.Hosts, config.StateDir(), h, false, remoteLog(cfg.Hosts, h, ref.ID, q))
-		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-		var out, errw bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &out, &errw
-		err := cmd.Run()
-		return remoteAnswer(h.Name, out.Bytes(), errw.String(), err)
-	}, nil
-}
-
-// remoteLog is the command run on the host.
-func remoteLog(cfg config.Hosts, h hosts.Host, pane string, q sessionlog.Query) string {
-	bin := "flok"
-	if h.Flok != "" {
-		bin = tmux.ShellQuote(h.Flok)
-	}
-	cmd := bin + " log " + tmux.ShellQuote(pane) + " --json"
-	for _, f := range [][2]string{{"--before", q.Before}, {"--turn", q.Turn}, {"--tag", q.Tag}} {
-		if f[1] != "" {
-			cmd += " " + f[0] + " " + tmux.ShellQuote(f[1])
-		}
-	}
-	if q.N > 0 {
-		cmd += " -n " + strconv.Itoa(q.N)
-	}
-	return remote.WithPath(cfg, cmd)
-}
-
-func remoteAnswer(host string, out []byte, errText string, err error) (sessionlog.Answer, error) {
-	var ans sessionlog.Answer
-	if i := bytes.IndexByte(out, '{'); i > 0 { // a login script that talks
-		out = out[i:]
-	}
-	if err == nil {
-		if jerr := json.NewDecoder(bytes.NewReader(out)).Decode(&ans); jerr != nil {
-			return ans, fmt.Errorf("%s: no answer to read (%v)", host, jerr)
-		}
-		return ans, nil
-	}
-	if strings.Contains(errText, `unknown command "log"`) {
-		return ans, fmt.Errorf("the flok on %s is too old for the log: flok host install %s", host, host)
-	}
-	lines := strings.Split(strings.TrimSpace(errText), "\n")
-	why := strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "flok: ")
-	if why == "" {
-		why = err.Error()
-	}
-	return ans, errors.New(host + ": " + why)
+	return sessionlog.ReaderFor(cfg.Hosts, state.New(config.StateDir()), set, ref)
 }
 
 // openLog shows the log in a popup exactly over the work pane, whichever server is in front;

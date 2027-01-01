@@ -125,7 +125,10 @@ One binary, several roles selected by subcommand (`internal/cli/root.go`):
   The view asks every second with the last answer's tag (size and state; 3 s on a host) and a host
   is asked `flok log --json` over its shared ssh connection: read there, drawn here. `--open` puts
   it in an outer `display-popup` exactly over the work pane. An open turn is shown as running only
-  while the agent's record says so. m12 covers it.
+  while the agent's record says so. m12 covers it. The phone asks the same (`GET /api/log`, a `log`
+  frame each way, `wire.FeatureLog`): the sidebar reads off its loop (`ui/link.go` `logCmd`) with
+  the CLI's `sessionlog.ReaderFor`, and the relay hands `log_page` on as raw JSON, so a new field
+  needs no new relay. m11 covers it, for a local and a beta pane.
 - `flok keep-awake [on|off|toggle|status]` (`internal/cli/keepawake.go`, macOS only): writes the
   `keep-awake` marker in the state dir and waits for the sidebar to confirm through
   `snapshot.json`. The **sidebar** holds the power assertions (`internal/awake`: IOKit's
@@ -312,7 +315,7 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   instance's `phone` link frame, one live code per instance, 5 min, once, and tells that
   instance `paired` under the request's id; `forgetPhone` drops the key, the phone's devices and
   closes its streams with `wire.CloseForgotten`; `/api/ws` live stream, `/api/answer` waits for the
-  instance's ack, `/api/screen` one look at a pane for the expanded notification), subscriptions
+  instance's ack, `/api/screen` one look at a pane for the expanded notification, `/api/log` the session log), subscriptions
   refcounted per instance and pane (a watched pane's last screen is kept, so a second viewer gets
   it at once), the last snapshot kept while offline, per-device notification settings
   (`relay/prefs.go`: kinds on/off, sound, time-sensitive, mutes by instance+host+agent name; with

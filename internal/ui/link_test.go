@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,14 +11,17 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/coder/websocket"
 
 	"github.com/w4jnl/flok/internal/agent"
 	"github.com/w4jnl/flok/internal/answer"
 	"github.com/w4jnl/flok/internal/hosts"
 	"github.com/w4jnl/flok/internal/link"
+	"github.com/w4jnl/flok/internal/link/wire"
 	"github.com/w4jnl/flok/internal/merge"
 	"github.com/w4jnl/flok/internal/remote"
 	"github.com/w4jnl/flok/internal/remote/proto"
+	"github.com/w4jnl/flok/internal/state"
 )
 
 // An answer from the phone lands in the agent's pane as one send-keys invocation, is logged,
@@ -181,5 +187,65 @@ func TestLinkHostPredatingThePhone(t *testing.T) {
 	m.remotes["beta"] = hostView{state: remote.Connected, hello: &proto.Hello{Version: "0.8.0", Features: proto.ServeFeatures}, hasSnap: true, snap: m.remotes["beta"].snap}
 	if m.hostFeatureNotice("beta", answer.Answer{Text: "a\nb", Files: []answer.File{{Name: "x.png"}}}) != "" {
 		t.Fatal("a current flok takes both")
+	}
+}
+
+// A question about the session log is answered from the agent's own file; what cannot be read
+// says why instead of leaving the phone waiting.
+func TestLinkLog(t *testing.T) {
+	m, _ := newTestModel(t)
+	got := make(chan wire.Frame, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		for {
+			_, data, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var f wire.Frame
+			if json.Unmarshal(data, &f) == nil && (f.Type == wire.TypeLog || f.Type == wire.TypeAck) {
+				got <- f
+			}
+		}
+	}))
+	defer srv.Close()
+	m.linker = link.New(link.Config{URL: srv.URL, Token: "t", Name: "home"})
+	m.linker.Start()
+	defer m.linker.Close()
+	go func(l *link.Client) {
+		for range l.Messages() { // the sidebar's loop, which this test has not
+		}
+	}(m.linker)
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"user","uuid":"u1","timestamp":"2027-01-01T09:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"fix it"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.d.Store.Update("%1", func(a *agent.Agent) state.Effects {
+		a.Kind, a.State, a.Transcript = "claude", agent.Working, path
+		return state.Effects{}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.hostSet = hosts.Set{Hosts: []hosts.Host{{Name: "beta", Target: "beta", Mode: hosts.ModeFull, Enabled: true}, {Name: "gamma", Target: "gamma", Mode: hosts.ModePlain, Enabled: true}}}
+	m.local = merge.Snapshot{Agents: []agent.Agent{{PaneID: "%1", Name: "api"}}}
+	m.refederate()
+	m.fed.Agents = append(m.fed.Agents, agent.Agent{PaneID: "%2", Host: "beta", Name: "b"}, agent.Agent{PaneID: "%3", Host: "gamma", Name: "c"})
+	for _, c := range []struct{ id, pane, want string }{
+		{"l1", "%1", `"text":"fix it"`}, {"l2", "%9", "no agent in pane %9"}, {"l3", "beta:%2", "beta is not connected"}, {"l4", "gamma:%3", "plain mode"},
+	} {
+		if cmd := m.linkCommand(link.Command{ID: c.id, Kind: "log", Pane: c.pane, Log: wire.LogQuery{Pane: c.pane}}); cmd != nil {
+			cmd()
+		}
+		select {
+		case f := <-got:
+			if f.ID != c.id || !strings.Contains(string(f.LogPage)+f.Error, c.want) {
+				t.Errorf("%s: %+v, want %q", c.pane, f, c.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: no answer", c.pane)
+		}
 	}
 }

@@ -11,11 +11,13 @@ updates this file first. Dates are the tag dates.
 - **What you asked and when, with the answer in a line.** `prefix v`, or `v` on an agent in the
   sidebar, opens the log of an agent's session over the work pane: every prompt with its time, the
   agent's answer under it, how long it took. Enter shows a turn in full, `/` finds one, `?` lists
-  the keys and signs, Esc is
-  back at the agent's own screen, which is not touched. Prompts from other agents carry their name,
+  the keys and signs, Esc is back at the agent's own screen, which is not touched. Prompts from other agents carry their name,
   interrupted turns say so, and the log goes on across a `/clear` made from this version on.
 - It works for agents on remote hosts (the host needs this version, in full mode) and for Claude
   Code; an agent flok cannot read yet says so. `flok log --print` gives the same as text.
+- **On the iPhone and iPad** it is a third view of an agent, next to the feed and the screen: a card
+  per prompt, a tap opens the turn in full. The relay keeps nothing of it. Needs this version of the
+  relay and the app too; until then the button is not there.
 
 **Popups**
 
