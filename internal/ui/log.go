@@ -54,6 +54,37 @@ type LogModel struct {
 
 	help bool // the keys and symbols, over whatever is shown
 	htop int
+
+	rev     int // counts the changes of turns
+	wheeled int // lines the wheel turned since the last logWheelMsg, which is on its way when not 0
+	laid    *logLaid
+}
+
+// logLaid keeps what was laid out. A session has hundreds of turns and a swipe over the
+// trackpad sends hundreds of wheel events: laying all of it out for each once took so long that
+// the events queued for minutes, with Esc behind them.
+type logLaid struct {
+	key   logKey
+	lines []logLine
+
+	detail  *feed.Detail
+	dw      int
+	toolsOn bool
+	dlines  []string
+
+	view   string
+	viewed bool // view is what View would draw
+}
+
+// logKey is all the list's layout depends on. The cursor and the spinner are not in it: they
+// change no line's place, and View draws their turns anew.
+type logKey struct {
+	w, h, rev   int
+	filter      string
+	more, older bool
+	state       agent.State
+	reason      string
+	today       string
 }
 
 type logPageMsg struct {
@@ -68,8 +99,14 @@ type logDetailMsg struct {
 }
 type logTickMsg struct{}
 type logFrameMsg struct{}
+type logWheelMsg struct{}
 
-func NewLog(theme Theme, d LogDeps) LogModel { return LogModel{theme: theme, d: d, cur: -1} }
+// logWheelEvery gathers the wheel's events into one move a frame.
+const logWheelEvery = 16 * time.Millisecond
+
+func NewLog(theme Theme, d LogDeps) LogModel {
+	return LogModel{theme: theme, d: d, cur: -1, laid: &logLaid{}}
+}
 
 func (m LogModel) Init() tea.Cmd { return tea.Batch(m.ask(sessionlog.Query{}, false), logFrame()) }
 
@@ -99,6 +136,27 @@ func (m LogModel) askTurn(cursor string) tea.Cmd {
 
 func (m LogModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
+	if e, ok := msg.(tea.MouseMsg); ok { // before anything that costs: they come by the hundred
+		d := 0
+		switch {
+		case e.Button == tea.MouseButtonWheelUp:
+			d = -3
+		case e.Button == tea.MouseButtonWheelDown:
+			d = 3
+		case e.Action != tea.MouseActionPress:
+			return m, nil
+		}
+		if d != 0 {
+			if m.wheeled == 0 {
+				cmd = tea.Tick(logWheelEvery, func(time.Time) tea.Msg { return logWheelMsg{} })
+			}
+			if m.wheeled += d; m.wheeled == 0 {
+				m.wheeled = d // never 0 while the message is on its way
+			}
+			return m, cmd
+		}
+	}
+	m.laid.viewed = false
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
@@ -109,6 +167,10 @@ func (m LogModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.ask(sessionlog.Query{Tag: m.ans.Tag}, false)
 	case logPageMsg:
 		cmd = m.onPage(msg)
+	case logWheelMsg:
+		d := m.wheeled
+		m.wheeled = 0
+		cmd = m.wheel(d)
 	case logDetailMsg:
 		if msg.cursor != m.asked {
 			return m, nil // another turn was asked for since
@@ -120,10 +182,6 @@ func (m LogModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.MouseMsg:
 		switch {
-		case msg.Button == tea.MouseButtonWheelUp:
-			cmd = m.wheel(-3)
-		case msg.Button == tea.MouseButtonWheelDown:
-			cmd = m.wheel(3)
 		case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && m.asked == "" && !m.help:
 			if i := m.turnAt(msg.Y); i >= 0 {
 				m.cur = i
@@ -161,6 +219,7 @@ func (m *LogModel) onPage(msg logPageMsg) tea.Cmd {
 		}
 		p := msg.ans.Page
 		lines := len(m.lines())
+		m.rev++
 		m.turns = append(append([]feed.Turn(nil), p.Turns...), m.turns...)
 		m.more = p.More && len(p.Turns) > 0
 		m.cur += len(p.Turns)
@@ -180,6 +239,7 @@ func (m *LogModel) onPage(msg logPageMsg) tea.Cmd {
 	}
 	follow := m.cur < 0 || m.cur == len(m.turns)-1
 	m.loaded, m.ans = true, msg.ans
+	m.rev++
 	p := msg.ans.Page
 	m.ans.Page = nil
 	if p == nil { // a note instead
@@ -575,10 +635,21 @@ func (m LogModel) rule(text string) string {
 	return m.style(m.theme.CommentText).Render(ansi.Truncate("  ── "+text+" "+strings.Repeat("─", max(0, m.w-8-ansi.StringWidth(text))), m.w, ""))
 }
 
-// lines draws the list: the day where it changes, where the conversation was cleared, and the
-// turns.
+// lines is the list as laid out, without the cursor.
 func (m LogModel) lines() []logLine {
-	var out []logLine
+	k := logKey{m.w, m.h, m.rev, m.filter, m.more, m.older, m.ans.State, m.ans.Reason, m.d.Now().Local().Format(time.DateOnly)}
+	if m.laid.lines == nil || m.laid.key != k {
+		at := m
+		at.cur = -1
+		m.laid.key, m.laid.lines = k, at.layOut()
+	}
+	return m.laid.lines
+}
+
+// layOut draws the list: the day where it changes, where the conversation was cleared, and the
+// turns.
+func (m LogModel) layOut() []logLine {
+	out := []logLine{}
 	now := m.d.Now()
 	s := m.shown()
 	switch {
@@ -725,12 +796,20 @@ func Plain(s string) string {
 	}, ansi.Strip(strings.ReplaceAll(s, "\t", "    ")))
 }
 
-// detailLines draws one turn in full: the prompts, the answer, and its tools as one line per
-// run of them, or each with t.
+// detailLines is the turn in full as laid out.
 func (m LogModel) detailLines() []string {
 	if m.detail == nil {
 		return nil
 	}
+	if l := m.laid; l.detail != m.detail || l.dw != m.w || l.toolsOn != m.toolsOn {
+		l.detail, l.dw, l.toolsOn, l.dlines = m.detail, m.w, m.toolsOn, m.layOutDetail()
+	}
+	return m.laid.dlines
+}
+
+// layOutDetail draws one turn in full: the prompts, the answer, and its tools as one line per
+// run of them, or each with t.
+func (m LogModel) layOutDetail() []string {
 	th := m.theme
 	w := max(10, min(m.w-logGutter-1, 110)) // a wide terminal is too wide a line to read
 	blank := strings.Repeat(" ", logGutter)
@@ -895,6 +974,13 @@ func (m LogModel) helpLines() []string {
 }
 
 func (m LogModel) View() string {
+	if !m.laid.viewed {
+		m.laid.view, m.laid.viewed = m.draw(), true
+	}
+	return m.laid.view
+}
+
+func (m LogModel) draw() string {
 	if m.w == 0 || m.h == 0 {
 		return ""
 	}
@@ -949,8 +1035,26 @@ func (m LogModel) View() string {
 		case len(lines) == 0 && m.err == nil:
 			body = []string{"", dim.Render("  no prompt or answer with “" + Plain(m.filter) + "”")}
 		}
+		fresh, n := map[int][]string{}, 0 // the turns that look different now: under the cursor, running
+		for i := m.top; i > 0 && i < len(lines) && lines[i-1].turn == lines[i].turn; i-- {
+			n++ // the first turn on screen begins above it
+		}
 		for i := m.top; len(body) < m.body() && i < len(lines); i++ {
-			body = append(body, lines[i].text)
+			l := lines[i]
+			if i > m.top {
+				if n++; l.turn != lines[i-1].turn {
+					n = 0
+				}
+			}
+			if l.turn >= 0 && (l.turn == m.cur || l.turn == len(m.turns)-1) {
+				if fresh[l.turn] == nil {
+					fresh[l.turn] = m.turnLines(l.turn)
+				}
+				if f := fresh[l.turn]; n < len(f) {
+					l.text = f[n]
+				}
+			}
+			body = append(body, l.text)
 		}
 	}
 	out := []string{joinLR(" "+title, dim.Render(hint+" "), m.w)}

@@ -59,7 +59,7 @@ func (r *logRig) send(msg tea.Msg) {
 		if msg.older {
 			r.run(cmd) // a filter asks on; a refresh would wait for its tick
 		}
-	case tea.KeyMsg, tea.MouseMsg:
+	case tea.KeyMsg, tea.MouseMsg, logWheelMsg:
 		r.run(cmd)
 	}
 }
@@ -210,6 +210,35 @@ func TestLogPagesThroughTheSession(t *testing.T) {
 			r.has("› ")
 		}
 	}
+}
+
+// A swipe sends hundreds of wheel events: they become one move, lay nothing out, and leave the
+// next key at once.
+func TestLogWheel(t *testing.T) {
+	r := newLogRig(t, 80, 24, pages)
+	up := tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress}
+	top, laid, asked, flushes := r.m.top, &r.m.lines()[0], len(r.asked), 0
+	for range 5 {
+		m, cmd := r.m.Update(up)
+		r.m = m.(LogModel)
+		if cmd != nil {
+			flushes++
+		}
+		r.m.View()
+	}
+	if flushes != 1 || r.m.top != top || len(r.asked) != asked {
+		t.Fatalf("%d moves for 5 events, top %d → %d", flushes, top, r.m.top)
+	}
+	r.send(logWheelMsg{})
+	if r.m.top != top-15 || &r.m.lines()[0] != laid {
+		t.Errorf("top %d, want %d; laid out again: %v", r.m.top, top-15, &r.m.lines()[0] != laid)
+	}
+	r.has("› ")
+	r.keys("k", "k")
+	if &r.m.lines()[0] != laid {
+		t.Error("the cursor lays nothing out again")
+	}
+	r.has("› ")
 }
 
 func TestLogHelp(t *testing.T) {
