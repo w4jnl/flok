@@ -19,7 +19,8 @@ updates this file first. Dates are the tag dates.
 **Popups**
 
 - flok's popups (the key help, a host install, pairing) have your terminal's background again:
-  tmux 3.8 drew them on a grey that made the dim text hard to read.
+  tmux 3.8 drew them on a grey that made the dim text hard to read. The dim lines of the key
+  help are lighter as well.
 
 **The feed on the phone**
 
