@@ -8,7 +8,7 @@ import (
 // usages are the commands with a usage text of their own; the others get one from the command
 // table (commandHelp).
 var usages = map[string]string{"keep-awake": keepAwakeUsage, "link": linkUsage, "phone": phoneUsage, "tenant": tenantUsage,
-	"host": hostUsage, "menu": menuUsage, "last": lastUsage, "serve": serveUsage}
+	"host": hostUsage, "menu": menuUsage, "log": logUsage, "last": lastUsage, "serve": serveUsage}
 
 // helpFor is the help text an argument list asks for: help, or -h / --help anywhere after a
 // command, which then does nothing else. The hook, its worker and a relayed key take whatever

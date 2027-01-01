@@ -483,13 +483,12 @@ func (m *Model) feedSubs() tea.Cmd {
 			sub = &feedSub{}
 			m.feedTails[ref] = sub
 		}
-		if sub.tail != nil {
-			jobs = append(jobs, job{ref, sub.tail})
-			continue
-		}
 		note := ""
 		a, found := m.agentByRef(ref)
 		switch {
+		case sub.tail != nil && (!found || a.Transcript == "" || a.Transcript == sub.tail.Path()):
+			jobs = append(jobs, job{ref, sub.tail})
+			continue
 		case pr.Host != "":
 			if h, ok := m.hostSet.Get(pr.Host); !ok || h.Mode != hosts.ModePlain {
 				continue // a full-mode host's serve sends the feed; an unknown host nothing
@@ -499,7 +498,7 @@ func (m *Model) feedSubs() tea.Cmd {
 			continue
 		default:
 			path, why := remote.FeedSource(a, a.HasHooks)
-			if path != "" {
+			if path != "" { // the first, or the next one after a /clear
 				sub.tail = feed.NewTail(path)
 				jobs = append(jobs, job{ref, sub.tail})
 				continue

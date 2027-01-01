@@ -606,7 +606,7 @@ func (s *Server) screen(in *instance, gen uint64, sc wire.Screen) {
 }
 
 // feed forwards a pane's feed frame to the apps that look at the pane and keeps the feed so
-// far (a Reset replaces it, items are added up to feed.MaxItems), so the next app that looks
+// far (a Reset replaces it, items are added up to feed.MaxItems, feed.Keep), so the next app that looks
 // gets it at once as a Reset.
 func (s *Server) feed(in *instance, gen uint64, f feed.Feed) {
 	s.mu.Lock()
@@ -625,10 +625,7 @@ func (s *Server) feed(in *instance, gen uint64, f feed.Feed) {
 			c.Items = append([]feed.Item(nil), f.Items...)
 			in.feeds[f.Pane] = &c
 		} else {
-			kept.Items = append(kept.Items, f.Items...)
-			if n := len(kept.Items) - feed.MaxItems; n > 0 {
-				kept.Items = append([]feed.Item(nil), kept.Items[n:]...)
-			}
+			kept.Items = feed.Keep(append(kept.Items, f.Items...))
 			if f.Note != "" {
 				kept.Note = f.Note
 			}

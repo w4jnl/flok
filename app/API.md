@@ -134,12 +134,12 @@ Relay → app:
 ```
 
 The **feed** is the readable view of an agent's session, read from its transcript on the
-instance: `items` are `{"id","kind","at"?,"text","tool"?}` in order, `kind` one of `prompt`
-(what the user typed), `text` (what the agent wrote, markdown), `tool` (a tool call as one
+instance: `items` are `{"id","kind","at"?,"text","tool"?,"from"?}` in order, `kind` one of `prompt`
+(what the user typed; with `from` what another agent sent, by its name), `text` (what the agent wrote, markdown), `tool` (a tool call as one
 line, `Ran Run the tests`, `Read notes.go`; `tool` is its name, for an icon) or `note` (a word
-about the session, `Context compacted`). Nothing of a tool's input or output is carried. A
+about the session, `Context compacted`, `Interrupted`). Nothing of a tool's input or output is carried. A
 frame with `reset` carries the items so far (at most 80) and replaces what the app holds: the
-first after a subscription, again when the transcript was replaced; a frame without it adds
+first after a subscription, again when the transcript was replaced or the session cleared; a frame without it adds
 to them (an item sent twice counts once, by `id`). `note` without items says why there is no
 feed for this agent (no transcript to read: Copilot, a pane without hooks, a plain-mode host;
 a host whose flok is older) and the app should show the screen alone, without offering the feed. The relay keeps a watched

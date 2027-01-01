@@ -4,6 +4,29 @@ User-facing changes per release, newest first. `scripts/release.sh` refuses to t
 that has no section here and uses the section as the GitHub release notes, so every release
 updates this file first. Dates are the tag dates.
 
+## Unreleased
+
+**The session log**
+
+- **What you asked and when, with the answer in a line.** `prefix v`, or `v` on an agent in the
+  sidebar, opens the log of an agent's session over the work pane: every prompt with its time, the
+  agent's answer under it, how long it took. Enter shows a turn in full, `/` finds one, Esc is
+  back at the agent's own screen, which is not touched. Prompts from other agents carry their name,
+  interrupted turns say so, and the log goes on across a `/clear` made from this version on.
+- It works for agents on remote hosts (the host needs this version, in full mode) and for Claude
+  Code; an agent flok cannot read yet says so. `flok log --print` gives the same as text.
+
+**The feed on the phone**
+
+- **Prompts that were missing are there:** those that begin with pasted text, those sent while the
+  agent works, slash commands, and messages from other agents.
+- **An interruption no longer looks like something you typed.**
+- **Your prompt stays in the feed** when a long answer runs many tools: the oldest tool lines go
+  first.
+- After a `/clear` the feed goes on with the new session, without leaving the agent first.
+- Very large sessions open at once.
+- Times on the prompts and the names of other agents need the next version of the app.
+
 ## 0.15.1 (2026-12-30)
 
 - A host no longer stays on "already served" for a quarter of an hour after this machine changed

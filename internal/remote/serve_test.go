@@ -379,6 +379,17 @@ func TestServeFeed(t *testing.T) {
 	if f := next(proto.TypeFeed); f.Feed.Pane != "%1" || f.Feed.Reset || len(f.Feed.Items) != 1 || f.Feed.Items[0].ID != "a2" {
 		t.Fatalf("what was added comes alone: %+v", f.Feed)
 	}
+	// a /clear: the session goes on in a new file, and so does the feed
+	cleared := filepath.Join(dir, "s2.jsonl")
+	if err := os.WriteFile(cleared, []byte(line("b1", "after the clear")+line("b2", "more")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.Update("%1", func(a *agent.Agent) state.Effects { a.Transcript = cleared; return state.Effects{} }); err != nil {
+		t.Fatal(err)
+	}
+	if f := next(proto.TypeFeed); f.Feed.Pane != "%1" || !f.Feed.Reset || len(f.Feed.Items) != 2 || f.Feed.Items[0].ID != "b1" {
+		t.Fatalf("after a /clear the feed starts over from the new file: %+v", f.Feed)
+	}
 	// let go and look again: a Reset with both
 	_ = proto.Write(inW, proto.Frame{Type: proto.TypeCapture, Pane: "%1", On: false})
 	time.Sleep(50 * time.Millisecond)

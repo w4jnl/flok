@@ -163,6 +163,7 @@ In tmux (your prefix):
 | `prefix A` | a tmux menu of the agents over the work pane: `1`-`9` open one, remote ones tagged `@host` (tmux 3.0+) |
 | `prefix S` | the same for the sessions of the server in front, the current one marked |
 | `prefix @` | the same for the servers (as in `@beta`): local and the hosts with their state |
+| `prefix v` | the log of the session in front, over the work pane: your prompts with their times, the answers in a line; Enter shows one in full |
 | `prefix u` | keep the Mac awake, display on, while flok runs; toggles, the state shows on the status line (macOS) |
 | `prefix U` | switch the relay link (`[link] url`) off and on again; the state shows on the status line and in the sidebar |
 | `prefix ?` ¹ | keybinds help popup (`?` inside the sidebar opens the same) |

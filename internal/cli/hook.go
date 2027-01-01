@@ -124,6 +124,11 @@ func runHook(cfg config.Config, args []string) (code int) {
 	if err != nil {
 		hookLog("%s %s: update: %v", id, pane, err)
 	}
+	if fx.Cleared != "" {
+		if err := st.SetCleared(a.Transcript, fx.Cleared, now); err != nil {
+			hookLog("%s %s: cleared: %v", id, pane, err)
+		}
+	}
 	detail := a.ToolDetail
 	if detail == "" { // a Stop leaves the record no tool: the event's own words (the watches it ended behind)
 		detail = ev.Detail

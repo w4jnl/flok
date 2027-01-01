@@ -38,6 +38,7 @@ Inside the sidebar (`prefix g`, a click, or `flok focus`):
 | `Enter` | open the selected row and hand the keyboard to the work pane (a servers row brings that host's work pane to the front) |
 | `1`-`9` | open agent N; `!` `@` `#` … open session N |
 | `g` / `G` | first / last row |
+| `v` | agents panel: the session log of the agent row, over the work pane (below) |
 | `n` | name the agent row under the cursor (Enter saves; an empty name restores the directory name) |
 | `?` | keybinds help, with the footer's messages in full and the symbols explained |
 | `Esc` / `q` | keyboard back to the work pane |
@@ -60,6 +61,33 @@ widen the sidebar first.
 Any `prefix <key>` chord typed
 while the sidebar has focus is replayed into the work pane, so all your bindings keep working;
 only `prefix b` keeps the cursor in the sidebar so you can collapse it and continue.
+
+## The session log
+
+`prefix v` opens the log of the agent in front of you, `v` the one of the agent row under the
+cursor: a popup over the work pane (a window of its own before tmux 3.2), with the sidebar still
+beside it. Each row is a prompt with its time and, under it, the first line of the agent's answer;
+at the right how long it took and how many tools it ran. `✓` is an answer, `✕` a turn you
+interrupted, `↳` what the agent said later, when background work woke it. `⇠ name:` is a prompt
+another agent sent. A line marks each day and each `/clear`.
+
+| key | in the list | in a turn |
+|---|---|---|
+| `j` `k` / arrows | next / previous prompt | scroll |
+| `PgDn` `PgUp` / `Space` / wheel | scroll | scroll |
+| `g` / `G` | first loaded / last prompt; on the last one the log follows | begin / end |
+| `Enter` / click | the turn in full | |
+| `n` / `p` | | next / previous prompt |
+| `/` | find in prompts and answers, back to the session's beginning; Esc clears it | |
+| `t` | | each tool as a line, or a run of them as one |
+| `y` | copy the prompt | copy the answer |
+| `Esc` / `q` | close | back to the list |
+
+It is read from the agent's own session file, on the machine the agent runs on, so a host needs a
+flok that knows `flok log` and full mode. Claude Code's sessions are the ones flok can read; for
+another agent the log says so. Nothing is typed into the agent and nothing is kept elsewhere: a
+session whose file Claude Code has removed is gone from the log too. A `/clear` made before this
+version is where the log begins.
 
 ## Going back, on any server
 

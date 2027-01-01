@@ -12,6 +12,9 @@ import (
 type Effects struct {
 	Sound  string // "" | done | blocked | error
 	Delete bool
+	// Cleared is the transcript of the session a /clear just ended, to be noted as the one
+	// before the record's (Store.SetCleared).
+	Cleared string
 }
 
 // Apply updates a with ev. focused is evaluated lazily, only for transitions where it matters.
@@ -31,6 +34,9 @@ func Apply(a *agent.Agent, ev agent.Event, focused func() bool, now time.Time) E
 		a.Cwd = ev.Cwd
 	}
 	if ev.Transcript != "" {
+		if ev.Cleared && a.Transcript != ev.Transcript {
+			fx.Cleared = a.Transcript
+		}
 		a.Transcript = ev.Transcript
 	}
 	a.LastEvent, a.LastEventAt, a.HasHooks, a.Source = ev.Name, now, true, "hook"

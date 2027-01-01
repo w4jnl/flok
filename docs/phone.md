@@ -85,7 +85,10 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   tests`, `Read notes.go`, `Edited model.go`, with nothing of the tools' input or output (a compaction
   is one line, `Context compacted`; the summary Claude writes itself stays out). It
   is the session as the claude.ai app would show it: readable on a phone, reflowed to its
-  width, scrolling back through the whole session, following the end while you are there.
+  width, following the end while you are there. Your prompts carry their time, those another agent
+  sent its name. It holds the newest 80 entries; when a long answer fills it, its oldest tool
+  lines go before the prompts do. For the whole session there is the log in the terminal
+  ([`prefix v`](keys.md#the-session-log)).
   flok reads it from Claude Code's own transcript file on the Mac the agent runs on (the hook
   names it), so nothing is guessed from the terminal. The switch at the top (⁝≡ / >_) shows
   the **screen** instead, and the phone remembers the choice for that agent; Settings › Agent

@@ -195,6 +195,24 @@ func TestTranscriptKept(t *testing.T) {
 	}
 }
 
+// A /clear goes on in a new file: the one before is handed out to be noted, once.
+func TestClearedNamesTheSessionBefore(t *testing.T) {
+	now := time.Now()
+	start := func(a *agent.Agent, path string, cleared bool) string {
+		return Apply(a, agent.Event{Kind: agent.EvSessionStart, Agent: "claude", Name: "SessionStart", Transcript: path, Cleared: cleared}, nil, now).Cleared
+	}
+	a := &agent.Agent{}
+	for i, c := range []struct {
+		path    string
+		cleared bool
+		want    string
+	}{{"/t/s1", true, ""}, {"/t/s2", true, "/t/s1"}, {"/t/s2", true, ""}, {"/t/s3", false, ""}} {
+		if got := start(a, c.path, c.cleared); got != c.want {
+			t.Errorf("step %d: %q, want %q", i, got, c.want)
+		}
+	}
+}
+
 func TestCwdPinnedToTheSessionStart(t *testing.T) {
 	now := time.Now()
 	a := &agent.Agent{}

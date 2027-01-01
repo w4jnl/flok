@@ -41,6 +41,7 @@ type Event struct {
 	Message        string    `json:"message,omitempty"`    // Stop: the agent's last message (for the session report)
 	Model          string    `json:"model,omitempty"`      // when the payload names it
 	Transcript     string    `json:"transcript,omitempty"` // the agent's transcript file, when the payload names it (the phone's feed reads it)
+	Cleared        bool      `json:"cleared,omitempty"`    // SessionStart: a /clear began this session, in a new file
 	At             time.Time `json:"at"`
 }
 

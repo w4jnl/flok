@@ -482,7 +482,7 @@ func (s *server) captureTick() {
 		if s.d.Store == nil {
 			return
 		}
-		var recs map[string]agent.Agent // the hook records, read once per tick and only when a pane needs them
+		var recs map[string]agent.Agent // the hook records, read once per tick while a pane is watched
 		records := func() map[string]agent.Agent {
 			if recs == nil {
 				recs = s.d.Store.LoadAgents()
@@ -502,18 +502,17 @@ func (s *server) feedFor(pane string, records func() map[string]agent.Agent) {
 		sub = &feedSub{}
 		s.tails[pane] = sub
 	}
-	if sub.tail == nil {
-		a, hooked := records()[pane]
-		path, note := FeedSource(a, hooked)
-		if path != "" {
-			sub.tail = feed.NewTail(path)
-		} else {
-			if note != sub.note {
-				sub.note = note
-				_ = s.write(proto.Frame{Type: proto.TypeFeed, Feed: &feed.Feed{Pane: pane, Reset: true, Note: note}})
-			}
-			return
+	a, hooked := records()[pane]
+	path, note := FeedSource(a, hooked)
+	switch {
+	case path != "" && (sub.tail == nil || sub.tail.Path() != path): // also a /clear: the session goes on in a new file
+		sub.tail = feed.NewTail(path)
+	case sub.tail == nil:
+		if note != sub.note {
+			sub.note = note
+			_ = s.write(proto.Frame{Type: proto.TypeFeed, Feed: &feed.Feed{Pane: pane, Reset: true, Note: note}})
 		}
+		return
 	}
 	f, err := sub.tail.Next()
 	if err != nil {

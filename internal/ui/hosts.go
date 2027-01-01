@@ -786,7 +786,11 @@ func (m Model) runKeyCommand(cmd string) {
 	if m.d.Bin == "" || !remote.IsKeyCommand(cmd) {
 		return
 	}
-	if err := startDetached(m.d.Bin, strings.Fields(cmd)...); err != nil {
+	args := strings.Fields(cmd)
+	if cmd == "log" {
+		args = append(args, "--open")
+	}
+	if err := startDetached(m.d.Bin, args...); err != nil {
 		m.debugf("key %s: %v", cmd, err)
 	}
 }

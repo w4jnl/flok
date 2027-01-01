@@ -52,6 +52,13 @@ struct WireTests {
         let reset = try Wire.decoder.decode(Frame.self, from: Data(#"{"type":"feed","instance":"Home","feed":{"pane":"%1","reset":true,"items":[{"id":"u1","kind":"prompt","at":"2026-10-30T07:00:00Z","text":"fix it"},{"id":"a1","kind":"tool","text":"Ran go test","tool":"Bash"}]}}"#.utf8))
         #expect(reset.feed?.pane == "%1" && reset.feed?.reset == true && reset.feed?.items?.count == 2)
         #expect(reset.feed?.items?[1].tool == "Bash")
+        #expect(reset.feed?.items?[0].at != nil && reset.feed?.items?[0].from == nil)
+        let peer = try Wire.decoder.decode(FeedItem.self, from: Data(#"{"id":"u2","kind":"prompt","text":"check","from":"docs"}"#.utf8))
+        #expect(peer.from == "docs" && peer.at == nil)
+        // the time alone for today, with the day before that
+        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: .now)!
+        #expect(FeedRow.time(noon, now: noon) == noon.formatted(date: .omitted, time: .shortened))
+        #expect(FeedRow.time(noon.addingTimeInterval(-86400), now: noon).count > FeedRow.time(noon, now: noon).count)
         var state = FeedState()
         state.take(reset.feed!)
         let more = try Wire.decoder.decode(Frame.self, from: Data(#"{"type":"feed","instance":"Home","feed":{"pane":"%1","items":[{"id":"a1","kind":"tool","text":"Ran go test","tool":"Bash"},{"id":"a2","kind":"text","text":"Done."}]}}"#.utf8))

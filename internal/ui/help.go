@@ -333,6 +333,7 @@ func SidebarKeySections(multiHost bool) []keys.Section {
 		row("1-9 · ! @ # …", "agent N · session N"),
 		row("g / G", "first / last row"),
 		row("n", "name the agent row (Enter saves; an empty name restores its directory)"),
+		row("v", "session log of the agent row: your prompts with times, the answers in a line"),
 		row("r", "refresh"),
 		row("Esc / q", "keyboard back to the work pane"),
 	}}}

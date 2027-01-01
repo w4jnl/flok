@@ -27,6 +27,7 @@ var flokLabels = map[string]string{
 	"link":       "relay link off / on (toggle)",
 	"host next":  "next server to the front", "host prev": "previous server to the front",
 	"host last": "the previous server again", "host menu": "servers menu", "host front": "server by position",
+	"log":         "session log of the agent in front",
 	"menu agents": "agents menu", "menu sessions": "sessions menu", "menu servers": "servers menu",
 	"last session": "back to the previous session (any server)", "last window": "back to the previous window (this session)",
 	"last pane": "back to the previous pane (this window)", "last server": "back to the previous server",

@@ -250,6 +250,8 @@ struct FeedItem: Decodable, Sendable, Identifiable, Equatable {
     var at: Date?
     var text: String
     var tool: String?
+    /// A prompt another agent sent: its name. Nil for the user's own.
+    var from: String?
 
     enum Kind {
         static let prompt = "prompt"

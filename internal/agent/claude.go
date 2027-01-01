@@ -58,8 +58,11 @@ func (Claude) MapHook(raw map[string]any) (Event, bool) {
 	switch name {
 	case "SessionStart":
 		ev.Kind = EvSessionStart
-		if str(raw, "source") == "compact" {
+		switch str(raw, "source") {
+		case "compact":
 			ev.Kind = EvSessionRefresh
+		case "clear":
+			ev.Cleared = true
 		}
 	case "UserPromptSubmit":
 		ev.Kind = EvPrompt
