@@ -10,7 +10,8 @@ updates this file first. Dates are the tag dates.
 
 - **What you asked and when, with the answer in a line.** `prefix v`, or `v` on an agent in the
   sidebar, opens the log of an agent's session over the work pane: every prompt with its time, the
-  agent's answer under it, how long it took. Enter shows a turn in full, `/` finds one, Esc is
+  agent's answer under it, how long it took. Enter shows a turn in full, `/` finds one, `?` lists
+  the keys and signs, Esc is
   back at the agent's own screen, which is not touched. Prompts from other agents carry their name,
   interrupted turns say so, and the log goes on across a `/clear` made from this version on.
 - It works for agents on remote hosts (the host needs this version, in full mode) and for Claude

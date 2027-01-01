@@ -51,6 +51,9 @@ type LogModel struct {
 	asked   string // the cursor of the turn asked for in full
 	dtop    int
 	toolsOn bool // every tool line, instead of one line per run of them
+
+	help bool // the keys and symbols, over whatever is shown
+	htop int
 }
 
 type logPageMsg struct {
@@ -121,7 +124,7 @@ func (m LogModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = m.wheel(-3)
 		case msg.Button == tea.MouseButtonWheelDown:
 			cmd = m.wheel(3)
-		case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && m.asked == "":
+		case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && m.asked == "" && !m.help:
 			if i := m.turnAt(msg.Y); i >= 0 {
 				m.cur = i
 				cmd = m.open()
@@ -245,6 +248,25 @@ func (m *LogModel) key(k string, runes []rune) tea.Cmd {
 		return nil
 	}
 	page := max(1, m.body()-2)
+	if m.help {
+		switch k {
+		case "esc", "q", "?", "enter":
+			m.help = false
+		case "j", "down":
+			m.htop++
+		case "k", "up":
+			m.htop--
+		case "pgdown", "ctrl+d", " ":
+			m.htop += page
+		case "pgup", "ctrl+u":
+			m.htop -= page
+		}
+		return nil
+	}
+	if k == "?" {
+		m.help, m.htop = true, 0
+		return nil
+	}
 	if m.asked != "" {
 		switch k {
 		case "esc", "q", "h", "left", "backspace":
@@ -293,9 +315,9 @@ func (m *LogModel) key(k string, runes []rune) tea.Cmd {
 		m.move(-1)
 		return m.nearTop()
 	case "pgdown", "ctrl+d", " ":
-		return m.wheel(page)
+		return m.page(page)
 	case "pgup", "ctrl+u":
-		return m.wheel(-page)
+		return m.page(-page)
 	case "g", "home":
 		if s := m.shown(); len(s) > 0 {
 			m.cur = s[0]
@@ -353,8 +375,10 @@ func (m *LogModel) open() tea.Cmd {
 	return m.askTurn(m.asked)
 }
 
+// nearTop asks for the turns before the loaded ones while there is still a page to go, so that
+// scrolling up does not stop at them.
 func (m *LogModel) nearTop() tea.Cmd {
-	if s := m.shown(); len(s) > 0 && m.cur <= s[0]+2 {
+	if s := m.shown(); len(s) > 0 && (m.cur <= s[0]+2 || m.top <= m.body()) {
 		return m.askOlder()
 	}
 	return nil
@@ -406,8 +430,42 @@ func (m *LogModel) nearest() {
 	m.show(best)
 }
 
+// page moves the list and its cursor by d lines; at either end the cursor goes on to the last
+// turn there.
+func (m *LogModel) page(d int) tea.Cmd {
+	lines := m.lines()
+	at := 0
+	for i, l := range lines {
+		if l.turn == m.cur {
+			at = i
+			break
+		}
+	}
+	m.top += d
+	m.clamp()
+	to := min(max(at+d, 0), len(lines)-1)
+	step := 1 // a line between turns: the turn after it, or before it at the end
+	if d > 0 {
+		step = -1
+	}
+	for _, s := range []int{step, -step} {
+		for i := to; i >= 0 && i < len(lines); i += s {
+			if lines[i].turn >= 0 {
+				m.cur = lines[i].turn
+				m.show(m.cur)
+				return m.nearTop()
+			}
+		}
+	}
+	return nil
+}
+
 // wheel scrolls by lines; in the list the cursor comes along when its turn leaves the screen.
 func (m *LogModel) wheel(d int) tea.Cmd {
+	if m.help {
+		m.htop += d
+		return nil
+	}
 	if m.asked != "" {
 		m.dtop += d
 		return nil
@@ -468,6 +526,9 @@ func (m *LogModel) clamp() {
 	m.top = max(0, min(m.top, len(m.lines())-m.body()))
 	if m.asked != "" {
 		m.dtop = max(0, min(m.dtop, len(m.detailLines())-m.body()))
+	}
+	if m.help {
+		m.htop = max(0, min(m.htop, len(m.helpLines())-m.body()))
 	}
 }
 
@@ -801,6 +862,38 @@ func (m LogModel) markdown(text string, w int) []string {
 	return out
 }
 
+// helpLines is what ? shows: the keys, and what the signs and colours of the list mean.
+func (m LogModel) helpLines() []string {
+	th := m.theme
+	fg, dim := m.style(th.FG), m.style(th.CommentText)
+	var out []string
+	head := func(s string) { out = append(out, " "+m.style(th.Purple).Bold(true).Render(s)) }
+	row := func(st lipgloss.Style, sign, what string) {
+		out = append(out, "   "+pad(st.Render(sign), 22, lipgloss.NewStyle())+fg.Render(what))
+	}
+	key := m.style(th.Pink).Bold(true)
+	head("keys")
+	row(key, "j k / arrows", "next, previous prompt; in a turn: scroll")
+	row(key, "PgDn PgUp", "a page; also Space, Ctrl-d and Ctrl-u")
+	row(key, "g / G", "first loaded, last prompt; in a turn: begin, end")
+	row(key, "Enter", "the turn in full")
+	row(key, "n / p", "in a turn: the next, previous prompt")
+	row(key, "t", "in a turn: every tool on its own line")
+	row(key, "/", "find in prompts and answers")
+	row(key, "y", "copy the prompt; in a turn: the answer")
+	row(key, "Esc / q", "back, close")
+	head("the list")
+	row(fg.Bold(true), "prompt", "you wrote it")
+	row(m.style(th.Purple).Bold(true), "⇠ name: prompt", "another agent sent it")
+	row(m.style(th.Done), "✓", "the answer")
+	row(dim, "·", "said on the way, the answer is still to come")
+	row(m.style(th.Orange), "✕", "you interrupted it")
+	row(dim, "↳", "said later, when background work was done")
+	row(m.style(th.Blocked), "●", "the agent waits for you")
+	row(dim, "–", "the turn has no written answer")
+	return out
+}
+
 func (m LogModel) View() string {
 	if m.w == 0 || m.h == 0 {
 		return ""
@@ -809,7 +902,11 @@ func (m LogModel) View() string {
 	dim, fg := m.style(th.CommentText), m.style(th.FG)
 	title, hint := "", ""
 	var body []string
-	if m.asked != "" {
+	if m.help {
+		title, hint = fg.Bold(true).Render("session log"), "esc back"
+		body = m.helpLines()
+		body = body[min(m.htop, len(body)):]
+	} else if m.asked != "" {
 		title = fg.Bold(true).Render(Plain(m.d.Name))
 		if m.cur >= 0 && m.cur < len(m.turns) {
 			t := m.turns[m.cur]
@@ -867,6 +964,8 @@ func (m LogModel) View() string {
 	foot := ""
 	key := func(k, what string) string { return fg.Render(k) + dim.Render(" "+what) }
 	switch {
+	case m.help:
+		foot = key("esc", "back")
 	case m.err != nil:
 		foot = m.style(th.Orange).Render(Plain(oneLine([]rune(m.err.Error()))))
 	case m.said != "":
@@ -874,11 +973,11 @@ func (m LogModel) View() string {
 	case m.editing:
 		foot = dim.Render("find: ") + fg.Render(Plain(m.filter)+"▏") + dim.Render("  enter keep · esc clear")
 	case m.asked != "":
-		foot = strings.Join([]string{key("j/k", "scroll"), key("n/p", "next, previous prompt"), key("t", "tools"), key("y", "copy answer")}, dim.Render(" · "))
+		foot = strings.Join([]string{key("PgUp/PgDn", "page"), key("n/p", "other prompts"), key("t", "tools"), key("y", "copy answer"), key("?", "all keys")}, dim.Render(" · "))
 	case m.filter != "":
 		foot = dim.Render("find: ") + fg.Render(Plain(m.filter)) + dim.Render("  esc clear")
 	default:
-		foot = strings.Join([]string{key("enter", "open"), key("/", "find"), key("y", "copy prompt"), key("g/G", "first, last")}, dim.Render(" · "))
+		foot = strings.Join([]string{key("enter", "open"), key("PgUp/PgDn", "page"), key("/", "find"), key("y", "copy"), key("?", "all keys")}, dim.Render(" · "))
 	}
 	if m.h >= 3 {
 		out = append(out, "", ansi.Truncate(" "+foot, m.w, "…"))

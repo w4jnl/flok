@@ -74,13 +74,15 @@ another agent sent. A line marks each day and each `/clear`.
 | key | in the list | in a turn |
 |---|---|---|
 | `j` `k` / arrows | next / previous prompt | scroll |
-| `PgDn` `PgUp` / `Space` / wheel | scroll | scroll |
+| `PgDn` `PgUp`, `Space`, `Ctrl-d` `Ctrl-u` | a page; earlier prompts load on the way up | a page |
+| wheel | scroll | scroll |
 | `g` / `G` | first loaded / last prompt; on the last one the log follows | begin / end |
 | `Enter` / click | the turn in full | |
 | `n` / `p` | | next / previous prompt |
 | `/` | find in prompts and answers, back to the session's beginning; Esc clears it | |
 | `t` | | each tool as a line, or a run of them as one |
 | `y` | copy the prompt | copy the answer |
+| `?` | all keys, and what the signs mean | the same |
 | `Esc` / `q` | close | back to the list |
 
 It is read from the agent's own session file, on the machine the agent runs on, so a host needs a

@@ -82,7 +82,7 @@ func (r *logRig) run(cmd tea.Cmd) {
 func (r *logRig) keys(ks ...string) {
 	for _, k := range ks {
 		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
-		for name, typ := range map[string]tea.KeyType{"enter": tea.KeyEnter, "esc": tea.KeyEsc, "up": tea.KeyUp, "pgup": tea.KeyPgUp} {
+		for name, typ := range map[string]tea.KeyType{"enter": tea.KeyEnter, "esc": tea.KeyEsc, "up": tea.KeyUp, "ctrl+u": tea.KeyCtrlU, "ctrl+d": tea.KeyCtrlD, "pgup": tea.KeyPgUp} {
 			if k == name {
 				msg = tea.KeyMsg{Type: typ}
 			}
@@ -183,6 +183,46 @@ func TestLogOlderPagesAndFilter(t *testing.T) {
 	}
 	r.keys("/", "nowhere")
 	r.has("no prompt or answer with “nowhere”")
+}
+
+// Ctrl-u alone goes from the newest prompt to the very first, over the pages loaded on the way,
+// with the cursor in view and never going back; Ctrl-d comes all the way down again.
+func TestLogPagesThroughTheSession(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {100, 60}, {50, 12}, {477, 84}} {
+		r := newLogRig(t, size[0], size[1], pages)
+		at := func() string { return r.m.turns[r.m.cur].Prompts[0].Text }
+		num := func() (n int) { _, _ = fmt.Sscanf(at(), "prompt %d", &n); return }
+		was := num()
+		for i := 0; at() != "prompt 0"; i++ {
+			r.keys("ctrl+u")
+			if num() >= was || i > 100 {
+				t.Fatalf("%v: Ctrl-u stuck at %s (was %d, %d loaded)", size, at(), was, len(r.m.turns))
+			}
+			was = num()
+			r.has("› ")
+		}
+		for i := 0; at() != "prompt 99"; i++ {
+			r.keys("ctrl+d")
+			if num() <= was || i > 100 {
+				t.Fatalf("%v: Ctrl-d stuck at %s", size, at())
+			}
+			was = num()
+			r.has("› ")
+		}
+	}
+}
+
+func TestLogHelp(t *testing.T) {
+	r := newLogRig(t, 80, 24, pages)
+	r.keys("?")
+	r.has("Ctrl-u", "⇠ name: prompt", "another agent sent it", "esc back")
+	r.keys("?")
+	r.has("› 14:29  prompt 99", "PgUp/PgDn page", "? all keys")
+	r.keys("enter", "?", "esc")
+	r.has("prompt of c99", "? all keys")
+	small := newLogRig(t, 50, 10, pages)
+	small.keys("?", "ctrl+d", "ctrl+d", "ctrl+d")
+	small.has("–     ")
 }
 
 func TestLogFollowsAndStays(t *testing.T) {
