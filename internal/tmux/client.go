@@ -91,6 +91,17 @@ func (l *Local) Run(args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
+// Message puts text on the status line of the client on tty, or of the one tmux picks (the last
+// used) when tty is "" or this tmux cannot be told.
+func Message(c Client, tty, text string) error {
+	args := []string{"display-message"}
+	if f, ok := c.(interface{ Features() Features }); tty != "" && (!ok || f.Features().MessageClient) {
+		args = append(args, "-c", tty)
+	}
+	_, err := c.Run(append(args, text)...)
+	return err
+}
+
 // Display expands a format for a target with `display-message -p`.
 func Display(c Client, target, format string) (string, error) {
 	args := []string{"display-message", "-p"}

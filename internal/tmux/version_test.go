@@ -1,6 +1,10 @@
 package tmux
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestParseVersion(t *testing.T) {
 	for in, want := range map[string]struct {
@@ -38,6 +42,9 @@ func TestFeaturesByVersion(t *testing.T) {
 	if el9.Passthrough || el9.PopupBorder || el9.BorderIndicators || el9.FocusHooks || el9.ResizedHook || el9.EscapedOutput || el9.ExtendedKeysFormat {
 		t.Fatalf("3.2a must lack the 3.3+ features: %+v", el9)
 	}
+	if !el8.MessageClient || el9.MessageClient || !FeaturesFor(ParseVersion("tmux 3.3a")).MessageClient {
+		t.Fatal("display-message -c is broken in 3.2 and 3.2a alone")
+	}
 	el10 := FeaturesFor(ParseVersion("tmux 3.3a"))
 	if !el10.Passthrough || !el10.PopupBorder || !el10.FocusHooks || el10.EscapedOutput || el10.ExtendedKeysFormat {
 		t.Fatalf("3.3a: %+v", el10)
@@ -69,5 +76,23 @@ func TestDecode(t *testing.T) {
 	}
 	if got := Decode(`a\zb`, true); got != `a\zb` { // unknown escape: left alone
 		t.Fatalf("unknown escape: %q", got)
+	}
+}
+
+// A message names its client except where -c is broken.
+func TestMessage(t *testing.T) {
+	for v, want := range map[string]string{"tmux 3.2a": "display-message hi", "tmux 3.4": "display-message -c /dev/ttys1 hi"} {
+		bin := filepath.Join(t.TempDir(), "tmux")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\nshift 2\nprintf '%s' \"$*\" > \"$0.args\"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		l := NewLocal("x").SetVersion(ParseVersion(v))
+		l.Bin = bin
+		if err := Message(l, "/dev/ttys1", "hi"); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(bin + ".args"); string(got) != want {
+			t.Errorf("%s: %q, want %q", v, got, want)
+		}
 	}
 }

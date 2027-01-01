@@ -70,6 +70,7 @@ type Features struct {
 	TerminalFeatures   bool // 3.2  terminal-features
 	BorderLines        bool // 3.2  pane-border-lines
 	BufferToClipboard  bool // 3.2  load-buffer -w
+	MessageClient      bool // not 3.2, 3.2a  display-message -c <client> (there -c takes no argument: a usage error)
 	Passthrough        bool // 3.3  allow-passthrough
 	PopupBorder        bool // 3.3  display-popup -b/-T/-e/-s/-S
 	BorderIndicators   bool // 3.3  pane-border-indicators
@@ -90,6 +91,7 @@ func FeaturesFor(v Version) Features {
 		TerminalFeatures:   v.AtLeast(3, 2),
 		BorderLines:        v.AtLeast(3, 2),
 		BufferToClipboard:  v.AtLeast(3, 2),
+		MessageClient:      !v.AtLeast(3, 2) || v.AtLeast(3, 3),
 		Passthrough:        v.AtLeast(3, 3),
 		PopupBorder:        v.AtLeast(3, 3),
 		BorderIndicators:   v.AtLeast(3, 3),

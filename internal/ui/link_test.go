@@ -215,10 +215,21 @@ func TestLinkLog(t *testing.T) {
 	m.linker = link.New(link.Config{URL: srv.URL, Token: "t", Name: "home"})
 	m.linker.Start()
 	defer m.linker.Close()
-	go func(l *link.Client) {
-		for range l.Messages() { // the sidebar's loop, which this test has not
+	connected := make(chan struct{})
+	up := connected
+	go func(l *link.Client) { // the sidebar's loop, which this test has not
+		for msg := range l.Messages() {
+			if up != nil && msg.Status != nil && msg.Status.State == link.Connected {
+				close(up)
+				up = nil
+			}
 		}
 	}(m.linker)
+	select { // what is queued before the link is up is dropped
+	case <-connected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the link never came up")
+	}
 	path := filepath.Join(t.TempDir(), "s1.jsonl")
 	if err := os.WriteFile(path, []byte(`{"type":"user","uuid":"u1","timestamp":"2027-01-01T09:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"fix it"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)

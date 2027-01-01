@@ -25,6 +25,9 @@ updates this file first. Dates are the tag dates.
   tmux 3.8 drew them on a grey that made the dim text hard to read. The dim lines of the key
   help are lighter as well.
 
+- On tmux 3.2 and 3.2a (RHEL 9) the keys' messages, "nothing pending" and the like, show on the
+  status line again instead of a window with "returned 1".
+
 **The feed on the phone**
 
 - **Prompts that were missing are there:** those that begin with pasted text, those sent while the

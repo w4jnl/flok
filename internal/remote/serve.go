@@ -399,11 +399,7 @@ func (s *server) onNotify(f proto.Frame) {
 	text := f.Text
 	if text != "" {
 		s.enqueue(func() {
-			args := []string{"display-message"}
-			if tty := s.p.Snap().Focus.ClientTTY; tty != "" {
-				args = append(args, "-c", tty)
-			}
-			_, _ = s.d.Inner.Run(append(args, text)...)
+			_ = tmux.Message(s.d.Inner, s.p.Snap().Focus.ClientTTY, text)
 		})
 	}
 }

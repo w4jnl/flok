@@ -32,12 +32,13 @@ expect "a usage error exits 2" '^2$' "$rc"
 TTYS=e2e-ttys
 seen() { tmux -L "$TTYS" capture-pane -p -t t; }
 tmux -L "$TTYS" -f /dev/null new-session -d -s t -x 160 -y 45 "tmux -L e2e-outer attach-session -t flok"
+tmux -L "$TTYS" resize-window -t t -x 160 -y 45 2>/dev/null || true   # tmux 3.2a starts it at 80x24 all the same
 expect_soon "a terminal shows flok" 'sessions' seen
 expect "prefix v is bound" 'prefix +v +run-shell -b "?.*log --open' "$(IN list-keys -T prefix)"
 if tmux_at_least 3 2; then shown() { seen; }; else shown() { OUT capture-pane -p -t flok-log 2>/dev/null; }; fi
 tmux -L "$TTYS" send-keys -t t C-b v   # Beta is in front, a shell
 expect_soon "without an agent in front the key says so" 'flok: no agent in this pane' seen
-"$BIN" goto "$AGENT"
+"$BIN" goto "$AGENT" --no-focus   # no window to raise: a CI machine refuses it
 expect_soon "the sidebar sees the agent in front" "^$AGENT\$" json "$SNAP" "s['focus']['pane_id']"
 tmux -L "$TTYS" send-keys -t t C-b v
 expect_soon "the log opens over the work pane" 'now the docs' shown
@@ -57,7 +58,7 @@ expect "… its tools in one line" '1 tool: 1 Read' "$(shown)"
 press Escape
 expect_soon "Esc goes back to the list" 'enter open' shown
 press Escape
-gone() { shown | grep -c 'enter open' || true; }
+gone() { shown | grep -cE 'enter open|└|╰' || true; }   # its frame too: tmux opens no popup over one that is still closing
 expect_soon "Esc closes it" '^0$' gone
 OUT send-keys -t "$SIDEBAR" Tab v   # from the sessions to the agents panel
 expect_soon "v on the agent row opens the same" 'now the docs' shown
