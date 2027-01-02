@@ -870,7 +870,7 @@ func (c *Client) flush(write func(wire.Frame) error) error {
 		default:
 			for pane, sc := range c.screens {
 				delete(c.screens, pane)
-				if c.shown[pane] == sc {
+				if c.shown[pane].Same(sc) {
 					continue
 				}
 				c.shown[pane] = sc

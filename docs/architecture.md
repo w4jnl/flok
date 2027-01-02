@@ -245,6 +245,13 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   viewer), and the app (`FeedView`, `FeedMarkdown` pure, `FeedState` in `Relay`) shows it or
   the screen behind a switch (`AgentPane`; Settings › Agent "Open agents on the screen").
   `wire.FeatureFeed` in the instance's features; m11 covers the local and the beta pane.
+  Pictures the agent sent (`feed/picture.go`): the result line of `SendUserFile` becomes a
+  `KindImages` item that carries names, never a path. The app asks for one by the item's id and an
+  index over the session log's route (`GET /api/log?item=`, `LogQuery.Item`, `flok log --json --item`
+  on a host; `wire.FeatureImage`): `sessionlog.picture` finds the line again (`Source.Item`) in the
+  pane's session or one it cleared, so no other file can be reached, and `Image.Read` refuses a file
+  that is not a picture or not the one sent (size, time) and shrinks it by pixels, not by its longest
+  side, so a long page stays readable. One is decoded at a time. webp and heic go as they are.
   `ui/link.go` feeds it from `publish` and `notePush`, acts on commands (`agentByRef` against
   `m.fed`, local answers through `remote.TypeAnswer` on the inner server, remote ones through
   `Manager.Answer`: an `answer` frame and its `ack` in full mode, `send-keys` over ssh in plain
@@ -252,7 +259,8 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   ones by serve on a `capture` frame → `screen` frames, resent after a host reconnects; always
   `poller.CaptureShown`, rows as the terminal shows them, never the rules' `-J` capture, which
   glues a row onto one whose wrapped flag stuck after an in-place repaint; taken with its styles,
-  which `readShown` removes after reading Claude Code's dim suggestion by them, `Screen.Suggest`), logs
+  which `readShown` removes after reading Claude Code's dim suggestion by them, `Screen.Suggest`; `answer.ParseMenu` reads a list from the text,
+  `Screen.Menu`, and `answer.Choose` picks from it, by its words and with a look before Enter), logs
   every command to `events.log` and puts the link's state in the footer (after 30 s down),
   `snapshot.json` (`link`) and at the right end of the brand line (`ui/brand.go` `linkMark`).
   `flok link on|off|toggle` (`cli/link.go`, `prefix U`, flok-bar's "Relay link" row via

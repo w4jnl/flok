@@ -96,6 +96,25 @@ func TestReadAcrossClears(t *testing.T) {
 			t.Errorf("cursor %q: %v", c, err)
 		}
 	}
+	// a picture is reached through the line that says the agent sent it, also from before a clear
+	pic := filepath.Join(dir, "shot.png")
+	if err := os.WriteFile(pic, []byte("\x89PNG\r\n\x1a\n not really"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.ReadFile(s1)
+	sent := fmt.Sprintf(`{"type":"user","uuid":"pic1","timestamp":"2100-01-01T10:00:00Z","message":{"role":"user","content":[]},"toolUseResult":{"attachments":[{"path":%q,"isImage":true}]}}`+"\n", pic)
+	if err := os.WriteFile(s1, append(old, sent...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if img := read(Query{Item: "pic1"}).Image; img == nil || img.Mime != "image/png" {
+		t.Errorf("a sent picture: %+v", img)
+	}
+	for _, q := range []Query{{Item: "pic1", Index: 1}, {Item: "s1-0"}, {Item: pic}} {
+		q.Pane = "%1"
+		if _, err := Read(ctx, st, q); !errors.Is(err, feed.ErrImageGone) {
+			t.Errorf("%+v: %v", q, err)
+		}
+	}
 	// just cleared: the new session has no file yet
 	s4 := filepath.Join(dir, "s4.jsonl")
 	if err := st.SetCleared(s4, s3, at); err != nil {

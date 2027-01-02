@@ -57,13 +57,19 @@ func remoteCommand(cfg config.Hosts, h hosts.Host, pane string, q Query) string 
 		bin = tmux.ShellQuote(h.Flok)
 	}
 	cmd := bin + " log " + tmux.ShellQuote(pane) + " --json"
-	for _, f := range [][2]string{{"--before", q.Before}, {"--turn", q.Turn}, {"--tag", q.Tag}} {
+	for _, f := range [][2]string{{"--before", q.Before}, {"--turn", q.Turn}, {"--tag", q.Tag}, {"--item", q.Item}} {
 		if f[1] != "" {
 			cmd += " " + f[0] + " " + tmux.ShellQuote(f[1])
 		}
 	}
 	if q.N > 0 {
 		cmd += " -n " + strconv.Itoa(q.N)
+	}
+	if q.Index > 0 {
+		cmd += " --index " + strconv.Itoa(q.Index)
+	}
+	if q.Small {
+		cmd += " --small"
 	}
 	return remote.WithPath(cfg, cmd)
 }
@@ -81,6 +87,9 @@ func remoteAnswer(host string, out []byte, errText string, err error) (Answer, e
 	}
 	if strings.Contains(errText, `unknown command "log"`) {
 		return ans, fmt.Errorf("the flok on %s is too old for the log: flok host install %s", host, host)
+	}
+	if strings.Contains(errText, `unexpected argument "--item"`) {
+		return ans, fmt.Errorf("the flok on %s is too old for pictures: flok host install %s", host, host)
 	}
 	lines := strings.Split(strings.TrimSpace(errText), "\n")
 	why := strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "flok: ")

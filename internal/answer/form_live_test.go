@@ -2,6 +2,7 @@ package answer
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -75,5 +76,32 @@ func TestParseFormLive(t *testing.T) {
 	t.Logf("%d rows, %d with ←; ok=%v review=%v cursor=%d question=%q", len(lines), arrows, s.ok, s.review, s.cursor, s.question)
 	for i, r := range s.rows {
 		t.Logf("  row %d: marked=%v next=%v %q", i, r.marked, r.next, r.label)
+	}
+}
+
+// TestChooseLive picks from a list a real agent shows, like TestFillLive does a form:
+// FLOK_LIVE_MENU="<tmux socket> <pane> <option, from 1>".
+func TestChooseLive(t *testing.T) {
+	var sock, pane string
+	var option int
+	if n, _ := fmt.Sscan(os.Getenv("FLOK_LIVE_MENU"), &sock, &pane, &option); n != 3 {
+		t.Skip("FLOK_LIVE_MENU not set")
+	}
+	run := func(args ...string) (string, error) {
+		out, err := exec.Command("tmux", append([]string{"-L", sock}, args...)...).Output()
+		return string(out), err
+	}
+	text, _ := run("capture-pane", "-p", "-t", pane)
+	m := ParseMenu(text)
+	if m == nil {
+		t.Fatal("no list on that screen")
+	}
+	t.Log(brief(m))
+	p := Pick{Title: m.Title, Option: option - 1}
+	for _, o := range m.Options {
+		p.Labels = append(p.Labels, o.Label)
+	}
+	if err := Choose(run, pane, p); err != nil {
+		t.Fatal(err)
 	}
 }

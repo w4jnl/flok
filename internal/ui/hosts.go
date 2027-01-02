@@ -403,7 +403,7 @@ func (m *Model) onRemote(msg remote.Msg) tea.Cmd {
 	}
 	if msg.Screen != nil {
 		if m.linker != nil {
-			m.linker.Screen(wire.Screen{Pane: agent.PaneRef{Host: msg.Host, ID: msg.Screen.Pane}.String(), Text: msg.Screen.Text, Suggest: msg.Screen.Suggest})
+			m.linker.Screen(wire.Screen{Pane: agent.PaneRef{Host: msg.Host, ID: msg.Screen.Pane}.String(), Text: msg.Screen.Text, Suggest: msg.Screen.Suggest, Menu: msg.Screen.Menu})
 		}
 		return nil
 	}

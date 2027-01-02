@@ -6,6 +6,15 @@ updates this file first. Dates are the tag dates.
 
 ## Unreleased
 
+## 0.18.0 (2027-01-02)
+
+- **Claude's lists are buttons on the phone**, with their own words: every choice of a permission,
+  "don't ask again" included, the ways to go on with a plan, `/model`, a folder to trust. The Mac
+  presses Enter only when the screen still shows the list you picked from. Needs this version of
+  flok (on the agent's host too), the relay and the app; without it Approve and Deny stay.
+- **Pictures the agent sends you are in the phone's feed**, as previews that open on the full screen
+  to zoom, swipe and share. They are read on the agent's machine when you look and stored nowhere on
+  the way. Needs this version of flok (on the agent's host too), the relay and the app.
 - **The keyboard closes when a reply is sent** from the phone, so the answer has the room. The app only.
 
 ## 0.17.0 (2027-01-02)

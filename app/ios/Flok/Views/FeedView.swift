@@ -4,6 +4,7 @@ import SwiftUI
 
 struct FeedView: View {
     let state: FeedState?
+    let target: Target
     var onTap: () -> Void = {}
     static let readable: CGFloat = 720
     @State private var follow = BottomFollower()
@@ -17,7 +18,7 @@ struct FeedView: View {
                 // FeedState.keep items, and SwiftUI skips the rows whose item did not change.
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(state?.items ?? []) { item in
-                        FeedRow(item: item)
+                        FeedRow(item: item, target: target)
                     }
                     Color.clear.frame(width: 1, height: 1).id("bottom")
                 }
@@ -110,12 +111,14 @@ struct BottomAnchor: ViewModifier {
 /// with the tool's glyph, a note centred.
 struct FeedRow: View {
     let item: FeedItem
+    let target: Target
 
     var body: some View {
         switch item.kind {
         case FeedItem.Kind.prompt: prompt
         case FeedItem.Kind.tool: tool
         case FeedItem.Kind.note: note
+        case FeedItem.Kind.images: SentImages(item: item, target: target)
         default: MarkdownText(text: item.text)
         }
     }
@@ -170,6 +173,7 @@ struct FeedRow: View {
         case "Edit", "MultiEdit", "NotebookEdit", "Write": return "pencil.line"
         case "Grep", "Glob": return "magnifyingglass"
         case "Agent", "Task": return "person.2"
+        case "SendUserFile": return "paperclip"
         case "WebFetch", "WebSearch": return "globe"
         case "AskUserQuestion": return "questionmark.circle"
         case "Skill": return "sparkles"

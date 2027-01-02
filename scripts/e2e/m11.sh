@@ -168,6 +168,12 @@ suggest_box $'\033[2m' 'run it' > "$AGENT_TTY"
 expect_soon "the agent's own suggestion comes with the screen, told by its dim style" '"text":"────────\\n❯.yes, run it\\n────────\\n[^"]*","suggest":"yes, run it"' cat "$T/tail.out"
 suggest_box '' 'typed' > "$AGENT_TTY"
 expect_soon "… and words typed there are not one" '"text":"────────\\n❯.yes, typed\\n────────[^"]*"\}' cat "$T/tail.out"
+# a list on its screen: the phone gets its lines and picks one by its words
+printf '\033[2J\033[H Go on?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n esc to cancel\r\n' > "$AGENT_TTY"
+expect_soon "a list on the agent's screen comes with its lines" '"menu":."title":"Go on\?","options":\[."label":"Yes".,."label":"No".\],"cursor":0' cat "$T/tail.out"
+expect "a pick from another list is refused" 'not sent: that list is gone or changed' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","pick":{"title":"Delete it?","labels":["Yes","No"],"option":0}}')"
+expect "a pick of the highlighted line presses Enter and looks whether the list went (this one is a picture)" 'the list is still there after Enter' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","pick":{"title":"Go on?","labels":["Yes","No"],"option":0}}')"
+expect "… and is logged by its number, not its words" '"what":"option 1 of 2"' "$(grep phone "$T/state/events.log")"
 expect "one look at the screen (the notification's expanded view)" '"pane":"'"$AGENT"'","text":"' "$(GET "/api/screen?instance=e2e&pane=$(printf %s "$AGENT" | sed 's/%/%25/')")"
 expect_soon "… and the agent's feed, read from its transcript: a reset with the prompt and the tool as one line" '"type":"feed","instance":"e2e","feed":."pane":"'"$AGENT"'","reset":true,"items":\[."id":"u1","kind":"prompt",[^]]*"text":"run the tests please"\},\{"id":"a1","kind":"tool",[^]]*"text":"Ran Run the tests","tool":"Bash"' cat "$T/tail.out"
 transcript_line assistant a2 2 '{"type":"text","text":"All green."}' >> "$T/ph1.jsonl"
@@ -178,6 +184,16 @@ LOG=$(GET "$LOGQ")
 expect "the phone's log is the prompt with its time and the answer in a line" '"tag":"[^"]+".*"prompts":\[."at":"2026-10-30T07:00:00Z","text":"run the tests please"\}\],"reply":"All green\."' "$LOG"
 expect "… which comes back as unchanged for its tag" '"same":true' "$(GET "$LOGQ&tag=$(json_field "$LOG" "['tag']")")"
 expect "… and one turn in full" '"detail":.*"text":"Ran Run the tests"' "$(GET "$LOGQ&turn=$(json_field "$LOG" "['page']['turns'][0]['cursor']")")"
+PNG=$(printf '\211PNG\r\n\032\n' | base64 | tr -d '\n')
+# a picture the agent sent: its name in the feed, the file itself only when it is asked for by that item
+printf %s "$PNG" | python3 -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > "$T/sent.png"
+sent_line() { printf '{"type":"user","uuid":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"s1","content":"sent"}]},"toolUseResult":{"caption":"The new page","attachments":[{"path":"%s","isImage":true}]}}\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2"; }
+sent_line p1 "$T/sent.png" >> "$T/ph1.jsonl"
+expect_soon "a picture the agent sent is in the feed by its name, without its path" '"items":\[."id":"p1","kind":"images",[^]]*"text":"The new page","images":\[."name":"sent.png".\]' cat "$T/tail.out"
+expect "… and comes from the agent's machine when the phone asks" '"image":."mime":"image/png","data":"'"$(printf %s "$PNG" | cut -c1-40)" "$(GET "$LOGQ&item=p1&size=small")"
+expect "a file no line says was sent is not handed out" 'the picture is gone' "$(GET "$LOGQ&item=$T/sent.png")"
+printf 'another picture' > "$T/sent.png"; touch -t 203801010000 "$T/sent.png"
+expect "… nor one that changed since" 'the picture is gone' "$(GET "$LOGQ&item=p1")"
 expect "a pane without an agent has no log" 'no agent in pane %999' "$(GET "/api/log?instance=e2e&pane=%25999")"
 expect "the relay logs nothing of it" '^0$' "$(grep -c "run the tests please\|All green" "$RELAY_LOG" || true)"
 expect "the feed carries no tool input" '^0$' "$(grep '"type":"feed"' "$T/tail.out" | grep -c '"npm test"' || true)"
@@ -191,7 +207,7 @@ expect "the log holds no typed text" '^0$' "$(grep -c '"y"' "$T/state/events.log
 # a long reply with newlines is pasted through a tmux buffer; a file is saved under the state
 # dir and typed as its path (what an image for Claude Code looks like); the relay tells the app
 # what the instance takes, and refuses what it does not
-expect "the relay lists what the instance takes" '"features":\["answer","screen","long-text","files","phone","enroll","form","feed","expect","log"\]' "$(GET /api/instances)"
+expect "the relay lists what the instance takes" '"features":\["answer","screen","long-text","files","phone","enroll","form","feed","expect","log","menu","image"\]' "$(GET /api/instances)"
 expect "a text with Enter is not typed into a permission prompt" 'waits for a permission' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","text":"no, use staging","keys":["Enter"]}')"
 expect "an approval of an earlier prompt is refused" 'that prompt is gone' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","keys":["Enter"],"expect":{"state":"blocked","reason":"permission:Bash","since":"2026-01-01T00:00:00Z"}}')"
 expect "neither reached the pane" '^0$' "$(IN capture-pane -p -t "$AGENT" | grep -c staging || true)"
@@ -199,7 +215,6 @@ expect "neither reached the pane" '^0$' "$(IN capture-pane -p -t "$AGENT" | grep
 expect "a long reply with newlines is taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","force":true,"text":"first long line\nsecond long line","keys":["Enter"]}')"
 expect_soon "the pane shows both lines" '^first long line *$' IN capture-pane -p -J -t "$AGENT"
 expect "… the second as well" '^second long line *$' "$(IN capture-pane -p -J -t "$AGENT")"
-PNG=$(printf '\211PNG\r\n\032\n' | base64 | tr -d '\n')
 expect "two screenshots are taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","force":true,"text":"look","keys":["Enter"],"files":[{"name":"Screen Shot.png","data":"'"$PNG"'"},{"name":"second.png","data":"'"$PNG"'"}]}')"
 expect_soon "… saved under the state dir with safe names" '[0-9]{8}-[0-9]{6}-Screen_Shot\.png' ls "$T/state/attach"
 expect "… the second as well" '[0-9]{8}-[0-9]{6}-second\.png' "$(ls "$T/state/attach")"
@@ -254,9 +269,15 @@ TAIL_PID=$!
 expect_soon -t 10 "beta's screen streams through serve, the sidebar and the relay" '"type":"screen","instance":"e2e","screen":."pane":"beta:'"$BPANE"'","text":".*\\nn *\\n' cat "$T/tail.out"   # 3.2a pads captured lines with blanks
 suggest_box $'\033[2m' 'on beta' > "$(tmux -S "$HOST_beta_SOCK" display-message -p -t "$BPANE" '#{pane_tty}')"
 expect_soon -t 10 "beta's suggestion comes the same way" '"pane":"beta:'"$BPANE"'","text":"[^"]*","suggest":"yes, on beta"' cat "$T/tail.out"
+printf '\033[2J\033[H Go on?\r\n   Yes\r\n ❯ Never\r\n\r\n esc to cancel\r\n' > "$(tmux -S "$HOST_beta_SOCK" display-message -p -t "$BPANE" '#{pane_tty}')"
+expect_soon -t 10 "a list on beta's screen too, without numbers" '"pane":"beta:'"$BPANE"'".*"options":\[."label":"Yes".,."label":"Never".\],"cursor":1' cat "$T/tail.out"
+expect "a pick there is checked by beta's serve" 'not sent: that list is gone or changed' "$(POST /api/answer '{"instance":"e2e","pane":"beta:'"$BPANE"'","pick":{"title":"Go on?","labels":["Yes","Always"],"option":0}}')"
 expect_soon -t 10 "beta's feed comes the same way, read by its serve" '"type":"feed","instance":"e2e","feed":."pane":"beta:'"$BPANE"'","reset":true,"items":\[."id":"rb1a","kind":"text",[^]]*"text":"On beta."' cat "$T/tail.out"
 { transcript_line user rb1u 6 '{"type":"text","text":"and on beta?"}'; transcript_line assistant rb1b 7 '{"type":"text","text":"There too."}'; } >> "$T/rb1.jsonl"
 expect "beta's log is read by the flok there" '"state":"blocked".*"turns":\[.*"text":"and on beta\?"\}\],"reply":"There too\."' "$(GET "/api/log?instance=e2e&pane=beta:$(printf %s "$BPANE" | sed 's/%/%25/')")"
+printf %s "$PNG" | python3 -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > "$T/beta-sent.png"
+sent_line rp1 "$T/beta-sent.png" >> "$T/rb1.jsonl"
+expect "… and a picture sent there" '"image":."mime":"image/png"' "$(GET "/api/log?instance=e2e&pane=beta:$(printf %s "$BPANE" | sed 's/%/%25/')&item=rp1")"
 kill "$TAIL_PID" 2>/dev/null || true
 
 # --- the relay goes away and comes back --------------------------------------------------------

@@ -60,6 +60,11 @@ struct LogAnswer: Decodable, Sendable {
         var cut: Bool?
     }
 
+    struct Picture: Decodable, Sendable {
+        var mime: String
+        var data: Data
+    }
+
     /// The agent's state as the log was read: an open last turn runs only while it works.
     var state: String?
     var reason: String?
@@ -67,6 +72,7 @@ struct LogAnswer: Decodable, Sendable {
     var same: Bool?
     var page: Page?
     var detail: Detail?
+    var image: Picture?
     var note: String?
 }
 
@@ -113,5 +119,13 @@ extension RelayAPI {
         let query = words.compactMap { k, v in v.map { URLQueryItem(name: k, value: $0) } }
         let data = try await send("GET", "/api/log", query: query, timeout: 20, session: session)
         return try Wire.decoder.decode(LogAnswer.self, from: data)
+    }
+
+    /// A picture an agent sent, by the feed item it came with; nil from a relay that does not
+    /// know the question and answers with the log.
+    func picture(instance: String, pane: String, item: String, index: Int, small: Bool, session: URLSession = .shared) async throws -> Data? {
+        let words = [("instance", instance), ("pane", pane), ("item", item), ("index", String(index)), ("size", small ? "small" : "large")]
+        let data = try await send("GET", "/api/log", query: words.map { URLQueryItem(name: $0, value: $1) }, timeout: 20, session: session)
+        return try Wire.decoder.decode(LogAnswer.self, from: data).image?.data
     }
 }

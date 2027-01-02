@@ -64,8 +64,14 @@ struct AgentView: View {
     /// Landscape on a phone: little height, so the chrome shrinks to two thin strips.
     private var compact: Bool { vClass == .compact }
     private var inputShown: Bool { inputChoice ?? !compact }
+    /// The list on the agent's screen, where its instance takes a pick from it. A question form
+    /// has its own sheet.
+    private var menu: AgentMenu? {
+        guard let (inst, a) = found, inst.takesPicks, !a.asksForm else { return nil }
+        return relay.menus[target]
+    }
     private var keysShown: Bool {
-        KeysChooser.pick(choice: keysChoice, agent: found?.1, takesForms: found?.0.takesForms ?? false)
+        KeysChooser.pick(choice: keysChoice, agent: found?.1, takesForms: found?.0.takesForms ?? false, menu: menu != nil)
     }
     /// The send button's place holds Stop while the agent works and nothing is written.
     private var offersStop: Bool { found?.1.state == .working && !draft.hasContent && !draft.sending && !voice.listening }
@@ -94,17 +100,23 @@ struct AgentView: View {
             ConnectionStripView()
             if presence == .here || presence == .loading {
                 if let (inst, a) = found, let prompt = PermissionPrompt(a) {
-                    PermissionBanner(prompt: prompt, reachable: isLive, compact: compact) { keys in await send(keys: keys, seen: prompt.expect, quiet: true) }
+                    PermissionBanner(prompt: prompt, menu: menu, reachable: isLive, compact: compact) { keys in
+                        await send(keys: keys, seen: prompt.expect, quiet: true)
+                    } pick: { await send(pick: $0, seen: prompt.expect, quiet: true) }
                         .id(prompt.expect)
                     if !isLive, relay.live { unreachable(inst, a) }
                     Divider()
                 } else if let (inst, a) = found, a.asksForm {
                     formBanner(inst, a)
                     Divider()
+                } else if let menu {
+                    MenuBanner(menu: menu, reachable: isLive, compact: compact) { await send(pick: $0, seen: seen, quiet: true) }
+                        close: { Task { await send(keys: ["Escape"], seen: seen, quiet: true) } }
+                    Divider()
                 }
                 switch shownPane {
                 case .feed:
-                    FeedView(state: relay.feeds[target]) { typing = false } // a tap puts the keyboard away
+                    FeedView(state: relay.feeds[target], target: target) { typing = false } // a tap puts the keyboard away
                 case .log:
                     LogView(target: target) { typing = false }.id(target)
                 case .screen:
@@ -762,10 +774,10 @@ struct AgentView: View {
 
     /// Keys, or one character of a menu; true when they were typed.
     @discardableResult
-    private func send(text: String? = nil, keys: [String]? = nil, seen: AnswerExpect?, quiet: Bool = false) async -> Bool {
+    private func send(text: String? = nil, keys: [String]? = nil, pick: MenuPick? = nil, seen: AnswerExpect?, quiet: Bool = false) async -> Bool {
         failure = nil
         do {
-            try await relay.answer(target, text: text, keys: keys, expect: seen)
+            try await relay.answer(target, text: text, keys: keys, pick: pick, expect: seen)
             if !quiet { flash("sent") }
             await seenIfUnseen()
             return true

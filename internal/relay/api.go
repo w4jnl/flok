@@ -117,7 +117,7 @@ func (s *Server) waitFor(f wire.Frame) time.Duration {
 		return max(wait, logWait)
 	}
 	a := f.Answer
-	if a == nil || a.Form == nil && len(a.Files) == 0 {
+	if a == nil || a.Form == nil && a.Pick == nil && len(a.Files) == 0 {
 		return wait
 	}
 	size := 0
@@ -208,6 +208,7 @@ type answerReq struct {
 	Files    []answer.File      `json:"files,omitempty"`
 	File     *answer.File       `json:"file,omitempty"`   // one file, as the first app build sent it
 	Form     *answer.FormAnswer `json:"form,omitempty"`   // the agent's question form, answered
+	Pick     *answer.Pick       `json:"pick,omitempty"`   // a line of the list the agent shows
 	Expect   *answer.Expect     `json:"expect,omitempty"` // what the phone saw: the instance refuses the answer when the agent moved on
 	Force    bool               `json:"force,omitempty"`  // a text into a permission prompt, meant
 }
@@ -218,7 +219,7 @@ func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "instance, pane and text, keys or a file are needed"})
 		return
 	}
-	a, err := answer.Normalize(answer.Answer{Pane: req.Pane, Text: req.Text, Keys: req.Keys, Files: req.Files, File: req.File, Form: req.Form, Expect: req.Expect, Force: req.Force})
+	a, err := answer.Normalize(answer.Answer{Pane: req.Pane, Text: req.Text, Keys: req.Keys, Files: req.Files, File: req.File, Form: req.Form, Pick: req.Pick, Expect: req.Expect, Force: req.Force})
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
@@ -401,20 +402,26 @@ const (
 func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	inst := v.Get("instance")
-	q := wire.LogQuery{Pane: v.Get("pane"), Before: v.Get("before"), Turn: v.Get("turn"), Tag: v.Get("tag")}
+	q := wire.LogQuery{Pane: v.Get("pane"), Before: v.Get("before"), Turn: v.Get("turn"), Tag: v.Get("tag"),
+		Item: v.Get("item"), Small: v.Get("size") == "small"}
 	n, err := strconv.Atoi(cmp.Or(v.Get("n"), "0"))
-	if inst == "" || !paneRef(q.Pane) || err != nil || n < 0 || max(len(q.Before), len(q.Turn), len(q.Tag)) > maxLogWord {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "instance and pane (%12, beta:%12) are needed; before, turn, tag and n as the answers gave them"})
+	index, ierr := strconv.Atoi(cmp.Or(v.Get("index"), "0"))
+	if inst == "" || !paneRef(q.Pane) || err != nil || n < 0 || ierr != nil || index < 0 || max(len(q.Before), len(q.Turn), len(q.Tag), len(q.Item)) > maxLogWord {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "instance and pane (%12, beta:%12) are needed; before, turn, tag, item, index and n as the answers gave them"})
 		return
 	}
-	q.N = min(n, maxLogTurns)
+	q.N, q.Index = min(n, maxLogTurns), index
+	needs, what := wire.FeatureLog, "the log"
+	if q.Item != "" {
+		needs, what = wire.FeatureImage, "pictures"
+	}
 	t := callerOf(r).t
 	s.mu.Lock()
 	in := t.instances[inst]
-	old := in != nil && in.online && !hasFeature(in.hello.Features, wire.FeatureLog)
+	old := in != nil && in.online && !hasFeature(in.hello.Features, needs)
 	s.mu.Unlock()
 	if old {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the flok on " + inst + " is too old for the log: update it"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the flok on " + inst + " is too old for " + what + ": update it"})
 		return
 	}
 	out, err := s.ask(t, inst, wire.Frame{Type: wire.TypeLog, Log: &q})
@@ -426,6 +433,7 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	case len(out.log) == 0:
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": inst + " sent no log"})
 	default:
+		w.Header().Set("Cache-Control", "no-store") // not on the phone's disk either
 		writeJSON(w, http.StatusOK, out.log)
 	}
 }

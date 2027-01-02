@@ -278,6 +278,20 @@ func TestRelayEndToEnd(t *testing.T) {
 			t.Errorf("log %.60s: %d", q, code)
 		}
 	}
+	// a picture goes the same way, asked for by its feed item
+	go func() {
+		c := <-cmds
+		if c.Kind != "log" || c.Log.Item != "u1" || c.Log.Index != 2 || !c.Log.Small {
+			t.Errorf("picture command: %+v", c)
+		}
+		cl.Log(c.ID, json.RawMessage(`{"image":{"mime":"image/png","data":"AAAA"}}`))
+	}()
+	if code, out := api(t, srv, "dev-tok", "GET", "/api/log?instance=home&pane=%251&item=u1&index=2&size=small", nil); code != 200 || fmt.Sprint(out["image"]) != "map[data:AAAA mime:image/png]" {
+		t.Fatalf("picture: %d %v", code, out)
+	}
+	if code, _ := api(t, srv, "dev-tok", "GET", "/api/log?instance=home&pane=%251&item=u1&index=-1", nil); code != http.StatusBadRequest {
+		t.Errorf("a picture before the first: %d", code)
+	}
 	if code, _ := api(t, srv, "wrong", "GET", "/api/log?instance=home&pane=%251", nil); code != http.StatusUnauthorized {
 		t.Errorf("log without a token: %d", code)
 	}

@@ -191,19 +191,29 @@ type Event struct {
 
 // Screen is a pane's visible text, streamed while someone subscribed to it.
 type Screen struct {
-	Pane    string `json:"pane"`
-	Text    string `json:"text"`
-	Suggest string `json:"suggest,omitempty"` // what the agent proposes to say next, dim in its empty prompt (poller.Shown)
+	Pane    string       `json:"pane"`
+	Text    string       `json:"text"`
+	Suggest string       `json:"suggest,omitempty"` // what the agent proposes to say next, dim in its empty prompt (poller.Shown)
+	Menu    *answer.Menu `json:"menu,omitempty"`    // the list it shows, to pick from (answer.Pick); read from Text
+}
+
+// Same says whether s shows what o does; the menu follows from the text.
+func (s Screen) Same(o Screen) bool {
+	return s.Pane == o.Pane && s.Text == o.Text && s.Suggest == o.Suggest
 }
 
 // LogQuery is what the app asks of an agent's session log: a page of turns, the one before a
-// turn, or one turn in full. Cursors and the tag are the instance's own words, handed back.
+// turn, one turn in full, or a picture the agent sent. Cursors and the tag are the instance's own words, handed back.
 type LogQuery struct {
 	Pane   string `json:"pane"`
 	Before string `json:"before,omitempty"`
 	Turn   string `json:"turn,omitempty"`
 	Tag    string `json:"tag,omitempty"` // of the answer the app has: nothing new comes back as "same"
 	N      int    `json:"n,omitempty"`
+	// A picture instead of turns: which one of the feed item's images, small for the feed.
+	Item  string `json:"item,omitempty"`
+	Index int    `json:"index,omitempty"`
+	Small bool   `json:"small,omitempty"`
 }
 
 // ByeOff: the link was switched off on the instance (flok link off); it stays away until it is
@@ -233,13 +243,15 @@ const (
 	FeaturePhone    = "phone"     // sends phone frames (flok phone pair | list | forget) and takes the replies
 	FeatureEnroll   = "enroll"    // sends enroll and tenant frames (flok link approve | list | forget, flok tenant) and takes the replies
 	FeatureForm     = "form"      // an answer may fill a question form (answer.Answer.Form): the instance types the choices into the agent's form
+	FeatureMenu     = "menu"      // sends the list an agent shows with its screen, and an answer may pick a line of it (answer.Answer.Pick)
 	FeatureExpect   = "expect"    // checks an answer's expect and refuses it when the agent moved on
 	FeatureFeed     = "feed"      // streams a subscribed pane's feed (feed frames) besides its screen
 	FeatureLog      = "log"       // answers questions about an agent's session log (log frames)
+	FeatureImage    = "image"     // names the pictures an agent sent in its feed, and a log frame may ask for one
 )
 
 // InstanceFeatures is what this flok's link advertises.
-var InstanceFeatures = []string{FeatureAnswer, FeatureScreen, FeatureLongText, FeatureFiles, FeaturePhone, FeatureEnroll, FeatureForm, FeatureFeed, FeatureExpect, FeatureLog}
+var InstanceFeatures = []string{FeatureAnswer, FeatureScreen, FeatureLongText, FeatureFiles, FeaturePhone, FeatureEnroll, FeatureForm, FeatureFeed, FeatureExpect, FeatureLog, FeatureMenu, FeatureImage}
 
 // MaxFrame bounds one frame from an instance (a snapshot of a busy site is a few hundred KB).
 const MaxFrame = 8 << 20

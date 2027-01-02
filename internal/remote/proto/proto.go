@@ -86,9 +86,10 @@ type Frame struct {
 
 // Screen is a pane's visible text, sent while captured (the phone is looking at it).
 type Screen struct {
-	Pane    string `json:"pane"`
-	Text    string `json:"text"`
-	Suggest string `json:"suggest,omitempty"` // what the agent proposes to say next (poller.Shown)
+	Pane    string       `json:"pane"`
+	Text    string       `json:"text"`
+	Suggest string       `json:"suggest,omitempty"` // what the agent proposes to say next (poller.Shown)
+	Menu    *answer.Menu `json:"menu,omitempty"`    // the list it shows, to pick from
 }
 
 // KeyBind is one mapped key: a tmux key name and the flok key command it runs.
@@ -123,6 +124,7 @@ const (
 	FeatureLongText = "long-text"
 	FeatureFiles    = "files"
 	FeatureForm     = "form"
+	FeatureMenu     = "menu" // an answer may pick a line of a list on the agent's screen (answer.Pick)
 	// FeatureNotes: streams the sessions' records (report frames) to the flok that claims them.
 	FeatureNotes = "notes"
 	// FeatureFeed: streams a captured pane's feed (feed frames) besides its screen.
@@ -133,7 +135,7 @@ const (
 )
 
 // ServeFeatures is what this flok's serve advertises.
-var ServeFeatures = []string{FeatureKeys, FeaturePrefix, FeatureNotify, FeatureKeyMap, FeatureAnswer, FeatureLongText, FeatureFiles, FeatureForm, FeatureNotes, FeatureFeed, FeatureBigFrames}
+var ServeFeatures = []string{FeatureKeys, FeaturePrefix, FeatureNotify, FeatureKeyMap, FeatureAnswer, FeatureLongText, FeatureFiles, FeatureForm, FeatureMenu, FeatureNotes, FeatureFeed, FeatureBigFrames}
 
 // Has says whether the hello advertised a feature.
 func (h *Hello) Has(feature string) bool {

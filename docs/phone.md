@@ -16,14 +16,14 @@ or a home NAT needs nothing opened: outbound HTTPS is enough, and `HTTPS_PROXY` 
 The instance streams what the sidebar publishes anyway (the same view the menu bar reads,
 remote hosts included), the user-facing transitions, and, while the phone looks at a pane,
 its screen and its feed (the session read from the agent's transcript: prompts, answers and
-one line per tool, never a tool's input or output). Back come four things, nothing else: an **answer** (text, a few named keys and
+one line per tool, never a tool's input or output but the pictures the agent sent you). Back come four things, nothing else: an **answer** (text, a few named keys and
 perhaps some files for an agent pane: a short line is typed with `send-keys`, a long or
 multi-line text pasted through a tmux buffer as one bracketed paste, files saved under the
 state dir in `attach/` and typed as their paths, which the agent reads; the keys are an
 allowlist, text is at most 8000 printable characters, at most six files of 4 MB, images or
 PDFs, only agent panes qualify, every command lands in `events.log` by size and file name,
 never the text), a **seen** mark, a **subscription** to a pane (its screen and feed), and a question for an
-agent's **session log**, answered from its transcript. Agents on the
+agent's **session log** or a **picture** the agent sent, answered from its transcript. Agents on the
 instance's remote hosts are answered the same way, through the main instance (full mode: the
 host's `flok serve` types it, with its own check, and keeps the files in its own state dir;
 plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/attach` there).
@@ -88,7 +88,13 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   is the session as the claude.ai app would show it: readable on a phone, reflowed to its
   width, following the end while you are there. Your prompts carry their time, those another agent
   sent its name. It holds the newest 80 entries; when a long answer fills it, its oldest tool
-  lines go before the prompts do. For the whole session there is the log (next).
+  lines go before the prompts do. **Pictures the agent sends you** (Claude Code's own way to show a
+  file, a screenshot for review) come as previews under their caption; a tap opens one on the full
+  screen, to zoom, swipe to the next and share. The picture is read on the agent's machine when you
+  look at it, made smaller for the phone, and kept nowhere on the way: the relay passes it on, the
+  app holds it in memory. Only files the session says were sent can be asked for, and one that was
+  removed or changed since says so. An older flok, on the agent's host too, or an older relay shows none.
+  For the whole session there is the log (next).
   flok reads it from Claude Code's own transcript file on the Mac the agent runs on (the hook
   names it), so nothing is guessed from the terminal. The switch at the top shows
   the **log** or the **screen** instead, and the phone remembers the choice for that agent; Settings › Agent
@@ -108,7 +114,7 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   sideways instead, and the choice is kept). It follows the bottom while you are there; scroll
   up to read and it holds still as the screen changes under it, until you scroll back down or
   tap the arrow in the corner (iOS 18 and later; before it the screen keeps to the bottom).
-  An agent that waits for a permission opens on its screen, with the whole command and **Approve**
+  An agent that waits for a permission opens on its screen, with the whole command and its choices, or **Approve**
   and **Deny** above it; what you send answers the prompt you saw, and when that one is gone
   the Mac refuses it. Words sent to such an agent are asked about first, since the Enter after
   them would approve. What could not be sent stays in the field with the reason, one draft per
@@ -117,7 +123,10 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   corner, there while you write, opens the text on the whole screen, where Return is a new line. While the agent works and
   nothing is written, the send button is a pulsing **Stop** (Esc, asked about first). **Keys** opens a row
   of raw keys (`1 2 3 y n ↵ esc ↑ ↓`; Ctrl-C is in the ⋯ menu); it opens by itself when the agent waits
-  on something the app has no buttons for, such as a menu of its own. When Claude Code suggests what
+  on something the app has no buttons for. A list the agent draws to pick from (a
+  permission's choices, a plan to approve, `/model`, a folder to trust) comes as buttons with its own
+  words; the Mac moves the marker to the one you tap and presses Enter only when the screen still
+  shows that list. With an older flok a permission has Approve and Deny. When Claude Code suggests what
   to say next (the dim words in its empty prompt), they stand on a button over the field: a tap
   writes them there, to change or to send. When Claude Code asks with its question form (tabs, numbered
   options, checkboxes), a banner over the screen names the questions and **Answer** opens the

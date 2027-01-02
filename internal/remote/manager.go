@@ -970,7 +970,7 @@ func (c *conn) goTo(session, window, pane string) error {
 // answer itself takes.
 const (
 	answerBase = 5 * time.Second
-	formWait   = 30 * time.Second // a form is driven key by key, with a look at the pane after each
+	formWait   = 30 * time.Second // a form or a pick is driven key by key, with a look at the pane after each
 )
 
 // answerWait is how long to wait for an answer's outcome: each file crosses the link first.
@@ -980,7 +980,7 @@ func answerWait(a answer.Answer) time.Duration {
 		files++
 	}
 	d := answerBase
-	if a.Form != nil {
+	if a.Form != nil || a.Pick != nil {
 		d = formWait
 	}
 	return d + time.Duration(files)*attachTimeout

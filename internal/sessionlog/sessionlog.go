@@ -25,6 +25,10 @@ type Query struct {
 	Turn   string // this turn in full, instead of a page
 	N      int    // turns a page; 0 = PageSize
 	Tag    string // the Answer's the caller has: nothing new answers Same
+
+	Item  string // a picture instead: the feed item it came with,
+	Index int    // which of its images,
+	Small bool   // and whether the size for the feed will do
 }
 
 // PageSize is a page's turns, MaxPage the most one may ask for.
@@ -35,14 +39,15 @@ const (
 
 // Answer is what `flok log --json` prints.
 type Answer struct {
-	Kind   string       `json:"kind,omitempty"`  // the agent's id
-	State  agent.State  `json:"state,omitempty"` // of the agent now: an open turn is only running while it works
-	Reason string       `json:"reason,omitempty"`
-	Tag    string       `json:"tag,omitempty"`  // of the session as read: its size and the state
-	Same   bool         `json:"same,omitempty"` // nothing changed since the Query's tag
-	Page   *feed.Page   `json:"page,omitempty"`
-	Detail *feed.Detail `json:"detail,omitempty"`
-	Note   string       `json:"note,omitempty"` // why there is no log to read
+	Kind   string        `json:"kind,omitempty"`  // the agent's id
+	State  agent.State   `json:"state,omitempty"` // of the agent now: an open turn is only running while it works
+	Reason string        `json:"reason,omitempty"`
+	Tag    string        `json:"tag,omitempty"`  // of the session as read: its size and the state
+	Same   bool          `json:"same,omitempty"` // nothing changed since the Query's tag
+	Page   *feed.Page    `json:"page,omitempty"`
+	Detail *feed.Detail  `json:"detail,omitempty"`
+	Image  *feed.Picture `json:"image,omitempty"`
+	Note   string        `json:"note,omitempty"` // why there is no log to read
 }
 
 // Read answers q from this machine's state dir and the agent's own files.
@@ -59,6 +64,14 @@ func Read(ctx context.Context, st *state.Store, q Query) (Answer, error) {
 		return ans, nil
 	case a.Transcript == "":
 		ans.Note = "the agent has not named its session yet: its next prompt does"
+		return ans, nil
+	}
+	if q.Item != "" {
+		p, err := picture(ctx, st, src, a.Transcript, q)
+		if err != nil {
+			return ans, err
+		}
+		ans.Image = &p
 		return ans, nil
 	}
 	fi, err := os.Stat(a.Transcript)
@@ -121,6 +134,38 @@ func find(st *state.Store, path, cursor string) (place, bool) {
 		path = prev.Transcript
 	}
 	return place{}, false
+}
+
+// oneImage: a large picture takes its pixels in memory, so they are read one after the other.
+var oneImage = make(chan struct{}, 1)
+
+// picture reads an image of a feed item, in the pane's session or one it cleared: a file is
+// only ever reached through the line that says the agent sent it.
+func picture(ctx context.Context, st *state.Store, src feed.Source, path string, q Query) (feed.Picture, error) {
+	select {
+	case oneImage <- struct{}{}:
+		defer func() { <-oneImage }()
+	case <-ctx.Done():
+		return feed.Picture{}, ctx.Err()
+	}
+	for range maxSessions {
+		it, err := src.Item(ctx, path, q.Item)
+		if err == nil {
+			if q.Index < 0 || q.Index >= len(it.Images) {
+				break
+			}
+			return it.Images[q.Index].Read(q.Small)
+		}
+		if !errors.Is(err, feed.ErrGone) && !errors.Is(err, os.ErrNotExist) {
+			return feed.Picture{}, err
+		}
+		prev, ok := st.Cleared(path)
+		if !ok {
+			break
+		}
+		path = prev.Transcript
+	}
+	return feed.Picture{}, feed.ErrImageGone
 }
 
 // maxSessions bounds the way back through cleared sessions.

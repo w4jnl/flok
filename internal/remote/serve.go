@@ -473,7 +473,7 @@ func (s *server) captureTick() {
 				continue
 			}
 			s.lastScreen[pane] = now
-			_ = s.write(proto.Frame{Type: proto.TypeScreen, Screen: &proto.Screen{Pane: pane, Text: now.Text, Suggest: now.Suggest}})
+			_ = s.write(proto.Frame{Type: proto.TypeScreen, Screen: &proto.Screen{Pane: pane, Text: now.Text, Suggest: now.Suggest, Menu: answer.ParseMenu(now.Text)}})
 		}
 		if s.d.Store == nil {
 			return
@@ -593,6 +593,9 @@ func TypeAnswer(c tmux.Client, snap merge.Snapshot, a answer.Answer, save answer
 			return errors.New("no question form open in pane " + a.Pane)
 		}
 		return answer.Fill(c.Run, a.Pane, *ag.Form, *a.Form)
+	}
+	if a.Pick != nil {
+		return answer.Choose(c.Run, a.Pane, *a.Pick)
 	}
 	if len(a.Files) > 0 {
 		if save == nil {

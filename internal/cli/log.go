@@ -61,7 +61,7 @@ func parseLogArgs(args []string) (logArgs, error) {
 			a.open = true
 		case "--print", "-p":
 			a.print = true
-		case "--json": // what a flok on another machine asks over ssh, with the three below
+		case "--json": // what a flok on another machine asks over ssh, with those below
 			a.json = true
 		case "--before":
 			a.q.Before, err = value()
@@ -69,6 +69,17 @@ func parseLogArgs(args []string) (logArgs, error) {
 			a.q.Turn, err = value()
 		case "--tag":
 			a.q.Tag, err = value()
+		case "--item": // a picture the agent sent, by the feed item it came with
+			a.q.Item, err = value()
+		case "--index":
+			var v string
+			if v, err = value(); err == nil {
+				if a.q.Index, err = strconv.Atoi(v); err != nil || a.q.Index < 0 {
+					err = fmt.Errorf("--index needs a number, got %q", v)
+				}
+			}
+		case "--small":
+			a.q.Small = true
 		case "-n":
 			var v string
 			if v, err = value(); err == nil {
