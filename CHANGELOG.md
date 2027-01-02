@@ -6,6 +6,8 @@ updates this file first. Dates are the tag dates.
 
 ## Unreleased
 
+## 0.18.1 (2027-01-02)
+
 - **The session log opens the pictures an agent sent you.** A turn says how many it has; `o` opens them
   all together in Preview (on Linux in the desktop's own viewer), for an agent on a host too. A
   host's turns show the count once flok there is updated; `o` works with 0.18.0 already.
