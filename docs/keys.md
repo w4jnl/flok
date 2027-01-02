@@ -69,7 +69,8 @@ cursor: a popup over the work pane (a window of its own before tmux 3.2), with t
 beside it. Each row is a prompt with its time and, under it, the first line of the agent's answer;
 at the right how long it took and how many tools it ran. `✓` is an answer, `✕` a turn you
 interrupted, `↳` what the agent said later, when background work woke it. `⇠ name:` is a prompt
-another agent sent. A line marks each day and each `/clear`.
+another agent sent. The turn under the cursor has a background of its own, as in the sidebar. A line
+marks each day and each `/clear`.
 
 | key | in the list | in a turn |
 |---|---|---|

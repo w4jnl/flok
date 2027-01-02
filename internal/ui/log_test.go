@@ -7,9 +7,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/w4jnl/flok/internal/agent"
 	"github.com/w4jnl/flok/internal/config"
@@ -390,4 +393,50 @@ func TestLogPictures(t *testing.T) {
 	r.m.d.Show = func(context.Context, []LogPicture) error { return errors.New("no desktop here") }
 	r.keys("o")
 	r.has("no desktop here")
+}
+
+// The turn under the cursor has its background on every cell of its lines, and no other has.
+func TestLogCursorIsALine(t *testing.T) {
+	was := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(was)
+	r := newLogRig(t, 90, 24, pages)
+	r.m.theme = NewTheme(config.Default().Theme.Palette)
+	r.m.laid = &logLaid{}
+	r.keys("k")
+	lines := 0
+	for _, l := range strings.Split(r.m.View(), "\n") {
+		cells, on, bg := 0, 0, false
+		for s := l; s != ""; {
+			if s[0] == '\x1b' {
+				end := strings.IndexByte(s, 'm')
+				seq := s[:end+1]
+				if seq == "\x1b[0m" {
+					bg = false
+				} else if strings.Contains(seq, "48;2;") {
+					bg = true
+				}
+				s = s[end+1:]
+				continue
+			}
+			_, n := utf8.DecodeRuneInString(s)
+			cells++
+			if bg {
+				on++
+			}
+			s = s[n:]
+		}
+		text := ansi.Strip(l)
+		if strings.Contains(text, "prompt 98") || strings.Contains(text, "answer 98") {
+			lines++
+			if on != 90 || cells != 90 {
+				t.Errorf("%d of %d cells on the line's colour: %q", on, cells, l)
+			}
+		} else if on > 0 {
+			t.Errorf("coloured as well: %q", l)
+		}
+	}
+	if lines != 2 {
+		t.Errorf("%d lines of the turn on screen", lines)
+	}
 }

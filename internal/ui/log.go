@@ -772,7 +772,24 @@ func (m LogModel) layOut() []logLine {
 	return out
 }
 
+// turnLines draws a turn; the one under the cursor on the current line's colour from edge to edge.
 func (m LogModel) turnLines(i int) []string {
+	if i != m.cur {
+		return m.layOutTurn(i)
+	}
+	m.theme.CommentText = m.theme.CommentOnLine
+	out := m.layOutTurn(i)
+	on, off, _ := strings.Cut(lipgloss.NewStyle().Background(m.theme.CurrentLine).Render("x"), "x")
+	for n, l := range out {
+		if on != "" { // every styled piece ends with a reset, which takes the background along
+			l = on + strings.ReplaceAll(l, off, off+on)
+		}
+		out[n] = pad(l, m.w, lipgloss.NewStyle()) + off
+	}
+	return out
+}
+
+func (m LogModel) layOutTurn(i int) []string {
 	t, th := m.turns[i], m.theme
 	w := max(10, m.w-logGutter-1)
 	replyLines := 2
