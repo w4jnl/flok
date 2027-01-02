@@ -4,6 +4,10 @@ User-facing changes per release, newest first. `scripts/release.sh` refuses to t
 that has no section here and uses the section as the GitHub release notes, so every release
 updates this file first. Dates are the tag dates.
 
+## Unreleased
+
+- **The keyboard closes when a reply is sent** from the phone, so the answer has the room. The app only.
+
 ## 0.17.0 (2027-01-02)
 
 **Answering on the phone**

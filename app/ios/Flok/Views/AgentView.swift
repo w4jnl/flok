@@ -726,6 +726,7 @@ struct AgentView: View {
     }
 
     private func deliver(seen: AnswerExpect?, force: Bool) async {
+        typing = false // sent: the keyboard makes room for the answer
         let files = draft.files
         if await relay.sendDraft(target, expect: seen, force: force) {
             flash(files.isEmpty ? "sent" : files.count == 1 ? "sent with \(files[0].name)" : "sent with \(files.count) files")
