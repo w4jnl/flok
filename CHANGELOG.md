@@ -4,6 +4,16 @@ User-facing changes per release, newest first. `scripts/release.sh` refuses to t
 that has no section here and uses the section as the GitHub release notes, so every release
 updates this file first. Dates are the tag dates.
 
+## Unreleased
+
+**Answering on the phone** (the app only)
+
+- **The raw keys are there when they are of use.** They open by themselves when the agent waits on
+  something the app has no buttons for; otherwise a **Keys** button under the reply field shows them.
+- **Stop** takes the send button's place while the agent works and nothing is written. It asks first.
+- **More room to write:** the reply field has the full width and grows to ten lines, and a longer
+  text opens on the whole screen. The draft is the same in both.
+
 ## 0.16.0 (2027-01-02)
 
 For the log on the phone, update every part: flok on each Mac and host, the relay and the app. Older

@@ -205,6 +205,22 @@ struct PresenceTests {
         #expect(pick(true, nil, false, .feed, true) == .feed && pick(true, nil, false, nil, true) == .screen && pick(false, .feed) == .screen)
     }
 
+    @Test func theKeysComeWhenNothingElseAnswers() {
+        func shown(_ a: Agent?, _ choice: Bool? = nil, forms: Bool = true) -> Bool { KeysChooser.pick(choice: choice, agent: a, takesForms: forms) }
+        let asks = Made.agent(#","reason":"question","form":{"questions":[{"text":"Which?","options":[{"label":"A"}]}]}"#, state: "blocked")
+        for s in ["idle", "done", "working", "paused"] { #expect(!shown(Made.agent("", state: s)), "\(s) has nothing to press") }
+        #expect(!shown(nil) && shown(Made.agent("", state: "unknown")))
+        #expect(!shown(Made.agent(#","reason":"permission:Bash""#, state: "blocked")), "Approve and Deny are there")
+        #expect(shown(Made.agent(#","reason":"plan""#, state: "blocked")) && shown(Made.agent(#","reason":"question""#, state: "blocked")))
+        #expect(!shown(asks) && shown(asks, forms: false), "an older flok takes a form by keys only")
+        #expect(shown(Made.agent("", state: "idle"), true) && !shown(Made.agent(#","reason":"plan""#, state: "blocked"), false), "the user's button wins")
+    }
+
+    @Test func theEditorIsOfferedForLongText() {
+        #expect(!Composer.isLong("") && !Composer.isLong("yes, go ahead") && !Composer.isLong("one\ntwo"))
+        #expect(Composer.isLong("one\ntwo\nthree") && Composer.isLong(String(repeating: "word ", count: 30)))
+    }
+
     @Test func theLogOpensOnlyWhereThereIsOne() {
         func pick(log: Bool, _ visit: AgentPane?, _ kept: AgentPane?) -> AgentPane {
             PaneChooser.pick(hasFeed: true, hasLog: log, thisVisit: visit, askedAtOpen: false, remembered: kept, openOnScreen: false)
