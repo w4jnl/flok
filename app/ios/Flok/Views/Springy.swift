@@ -43,6 +43,32 @@ extension View {
     func bounce(on trigger: Int, flash: Bool = true) -> some View { modifier(Bounce(trigger: trigger, flash: flash)) }
 }
 
+/// A slow red glow that comes and goes over a button while something runs; still with Reduce Motion.
+struct Pulse: ViewModifier {
+    var active: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if active, !still { Glow() }
+        }
+    }
+
+    private struct Glow: View {
+        @State private var on = false
+
+        var body: some View {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Palette.red.opacity(0.3))
+                .strokeBorder(Palette.red, lineWidth: 1.5)
+                .opacity(on ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { on = true } }
+        }
+    }
+}
+
 /// A Button of the reply bar: the bounce and a haptic tap (a firm one when `firm`) on every press.
 struct BounceButton<Label: View>: View {
     var look: SpringyButton.Look = .plain

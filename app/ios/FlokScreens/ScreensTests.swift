@@ -141,6 +141,10 @@ final class ScreensTests: XCTestCase {
         shot("reply-landscape")
         XCUIDevice.shared.orientation = .portrait
         open("home:%5")
+        for i in 1...4 { // the pulse, at different moments
+            shot("reply-pulse\(i)")
+            usleep(350_000)
+        }
         app.buttons["Stop the agent"].tap()
         XCTAssertTrue(app.buttons["Stop (Esc)"].waitForExistence(timeout: 3), "Stop did not ask first")
         sleep(1)

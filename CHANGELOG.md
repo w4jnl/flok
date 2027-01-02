@@ -10,7 +10,8 @@ updates this file first. Dates are the tag dates.
 
 - **The raw keys are there when they are of use.** They open by themselves when the agent waits on
   something the app has no buttons for; otherwise a **Keys** button under the reply field shows them.
-- **Stop** takes the send button's place while the agent works and nothing is written. It asks first.
+- **Stop** takes the send button's place while the agent works and nothing is written, and pulses as
+  long as it does. It asks first.
 - **More room to write:** the reply field has the full width and grows to ten lines. The
   button in its corner opens the text on the whole screen, where Return is a new line.
 

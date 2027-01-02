@@ -304,6 +304,7 @@ struct AgentView: View {
             }
             if offersStop {
                 BounceButton(look: .danger, firm: true) { ask = Ask(what: .escape, seen: seen) } label: { Image(systemName: "stop.fill") }
+                    .modifier(Pulse(active: isLive)) // what is not connected may have finished long ago
                     .accessibilityLabel("Stop the agent")
             } else {
                 BounceButton(look: .prominent, firm: true) { trySend(seen) } label: {
