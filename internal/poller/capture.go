@@ -21,9 +21,14 @@ func CaptureAll(c tmux.Client, panes []string, extra int) map[string]string {
 // there: tmux joins the rows it flagged as wrapped, and a TUI that repaints a row in place
 // (text, then erase to the end of the line) never clears the flag a row got when it once ran
 // past the right edge, so the next row's gutter would arrive glued to this row's text with the
-// erased cells as a run of spaces (Copilot's transcript did exactly that).
-func CaptureShown(c tmux.Client, panes []string) map[string]string {
-	return captureAll(c, panes, func(p string) []string { return []string{"capture-pane", "-p", "-t", p} })
+// erased cells as a run of spaces (Copilot's transcript did exactly that). -e brings the styles,
+// which readShown takes off again after reading the agent's suggestion by them.
+func CaptureShown(c tmux.Client, panes []string) map[string]Shown {
+	out := map[string]Shown{}
+	for p, styled := range captureAll(c, panes, func(p string) []string { return []string{"capture-pane", "-p", "-e", "-t", p} }) {
+		out[p] = readShown(styled)
+	}
+	return out
 }
 
 func captureAll(c tmux.Client, panes []string, argsFor func(pane string) []string) map[string]string {

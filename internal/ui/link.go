@@ -36,8 +36,8 @@ type (
 		from *link.Client // which link said it: one replaced by relink is ignored
 	}
 	linkScreenTickMsg struct{}
-	linkScreensMsg    struct{ screens map[string]string } // pane ref → text
-	linkFeedsMsg      struct{ feeds []paneFeed }          // what the local tails read this tick
+	linkScreensMsg    struct{ screens []wire.Screen } // Pane is the ref
+	linkFeedsMsg      struct{ feeds []paneFeed }      // what the local tails read this tick
 	linkAnswerMsg     struct {
 		id, ref string
 		ans     answer.Answer
@@ -376,14 +376,14 @@ func (m Model) setCapture(ref string, on bool) {
 	if h, ok := m.hostSet.Get(pr.Host); ok && h.Mode != hosts.ModePlain {
 		if notice := m.phoneUpgradeNotice(h.Name); notice != "" {
 			if on && m.linker != nil {
-				m.linker.Screen(ref, notice+"\n")
+				m.linker.Screen(wire.Screen{Pane: ref, Text: notice + "\n"})
 				m.linker.Feed(ref, feed.Feed{Reset: true, Note: notice})
 			}
 			return
 		}
 		if on && m.linker != nil {
 			if why := m.notConnected(h.Name); why != "" { // resubscribeHost asks again once it is back
-				m.linker.Screen(ref, why+", its agents are shown as they were last seen\n")
+				m.linker.Screen(wire.Screen{Pane: ref, Text: why + ", its agents are shown as they were last seen\n"})
 				m.linker.Feed(ref, feed.Feed{Reset: true, Note: why + "; the screen follows when it is back"})
 				return
 			}
@@ -496,10 +496,10 @@ func (m Model) captureSubs() tea.Cmd {
 		jobs = append(jobs, j)
 	}
 	return func() tea.Msg {
-		out := map[string]string{}
+		var out []wire.Screen
 		for _, j := range jobs {
-			for pane, text := range poller.CaptureShown(j.c, j.panes) {
-				out[agent.PaneRef{Host: j.host, ID: pane}.String()] = text
+			for pane, s := range poller.CaptureShown(j.c, j.panes) {
+				out = append(out, wire.Screen{Pane: agent.PaneRef{Host: j.host, ID: pane}.String(), Text: s.Text, Suggest: s.Suggest})
 			}
 		}
 		return linkScreensMsg{out}

@@ -117,7 +117,9 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   corner, there while you write, opens the text on the whole screen, where Return is a new line. While the agent works and
   nothing is written, the send button is a pulsing **Stop** (Esc, asked about first). **Keys** opens a row
   of raw keys (`1 2 3 y n ↵ esc ↑ ↓`; Ctrl-C is in the ⋯ menu); it opens by itself when the agent waits
-  on something the app has no buttons for, such as a menu of its own. When Claude Code asks with its question form (tabs, numbered
+  on something the app has no buttons for, such as a menu of its own. When Claude Code suggests what
+  to say next (the dim words in its empty prompt), they stand on a button over the field: a tap
+  writes them there, to change or to send. When Claude Code asks with its question form (tabs, numbered
   options, checkboxes), a banner over the screen names the questions and **Answer** opens the
   same form natively: a section per question, rows to tick (several) or pick (one), a field
   for words of your own, Submit. The Mac presses your choices into the agent's own form key by

@@ -72,6 +72,8 @@ final class Relay {
     private(set) var instances: [InstanceState] = []
     private(set) var events: [EventRecord] = []
     private(set) var screens: [Target: String] = [:]
+    /// What an agent proposes to say next, with its screen.
+    private(set) var suggestions: [Target: String] = [:]
     /// Each watched agent's feed: nil until the instance said anything about it.
     private(set) var feeds: [Target: FeedState] = [:]
     /// What the user is writing, per agent.
@@ -304,7 +306,9 @@ final class Relay {
             if events.count > 100 { events.removeLast(events.count - 100) }
         case "screen":
             guard let sc = f.screen, let name = f.instance else { return }
-            screens[Target(instance: name, pane: sc.pane)] = sc.text
+            let t = Target(instance: name, pane: sc.pane)
+            screens[t] = sc.text
+            if suggestions[t] != sc.suggest { suggestions[t] = sc.suggest }
         case "feed":
             guard let fd = f.feed, let name = f.instance else { return }
             let t = Target(instance: name, pane: fd.pane)
@@ -369,6 +373,7 @@ final class Relay {
     func unsubscribe(_ t: Target) {
         subscriptions.remove(t)
         screens[t] = nil
+        suggestions[t] = nil
         feeds[t] = nil
         if state == .connected { send(SubscribeFrame(instance: t.instance, pane: t.pane, on: false)) }
     }
@@ -460,6 +465,7 @@ final class Relay {
         instances = []
         events = []
         screens = [:]
+        suggestions = [:]
         feeds = [:]
         names = [:]
         heardAt = nil

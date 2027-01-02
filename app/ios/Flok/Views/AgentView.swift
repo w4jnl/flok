@@ -223,6 +223,9 @@ struct AgentView: View {
                 KeyBar(form: found?.1.asksForm ?? false) { key in press(key, seen: seen) }
             }
             attachmentRow
+            if !voice.listening, let words = Suggestion.offered(relay.suggestions[target], agent: found?.1, live: isLive, draft: draft) {
+                suggestionButton(words, seen)
+            }
             let row = compact && !typeSize.isAccessibilitySize
             let layout = row ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
             layout { // one layout that changes, not two: the field keeps the keyboard when the phone turns
@@ -254,6 +257,23 @@ struct AgentView: View {
         case .finishing, .cleaning: "tidying up…"
         case .idle: "type a reply, Enter sends it"
         }
+    }
+
+    /// What the agent proposes to say next: a tap writes it in the field, to change or to send.
+    private func suggestionButton(_ words: String, _ seen: AnswerExpect?) -> some View {
+        BounceButton(look: .tinted) { write(words) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles").accessibilityHidden(true)
+                Text(words).lineLimit(compact ? 1 : 3).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.down.left").font(.footnote.weight(.semibold)).accessibilityHidden(true)
+            }
+            .font(.subheadline)
+        }
+        .padding(.horizontal, 10).padding(.top, compact ? 2 : 6)
+        .frame(maxWidth: 760)
+        .accessibilityLabel("Suggested reply: \(words)")
+        .accessibilityHint("Writes it in the reply field")
     }
 
     private func field(_ seen: AnswerExpect?) -> some View {

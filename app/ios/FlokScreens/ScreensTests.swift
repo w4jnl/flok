@@ -149,6 +149,16 @@ final class ScreensTests: XCTestCase {
         XCTAssertTrue(app.buttons["Stop (Esc)"].waitForExistence(timeout: 3), "Stop did not ask first")
         sleep(1)
         shot("reply-stop")
+        open("home:%7")
+        let suggestion = app.buttons["Suggested reply: yes, commit it and open a PR"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5), "no suggestion")
+        shot("reply-suggestion")
+        suggestion.tap()
+        XCTAssertFalse(suggestion.waitForExistence(timeout: 1), "it stays after it was taken")
+        let filled = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Reply' AND elementType IN {49, 52}")).firstMatch
+        XCTAssertEqual(filled.value as? String, "yes, commit it and open a PR")
+        XCTAssertTrue(app.buttons["Send"].isEnabled)
+        shot("reply-suggestion-taken")
         open("home:%3")
         XCTAssertFalse(app.buttons["Key Enter"].exists, "a permission has its own buttons")
         shot("reply-permission")

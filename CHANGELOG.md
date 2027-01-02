@@ -6,8 +6,11 @@ updates this file first. Dates are the tag dates.
 
 ## Unreleased
 
-**Answering on the phone** (the app only)
+**Answering on the phone**
 
+- **Claude's suggestion is a button.** The dim words in its empty prompt stand over the reply field;
+  a tap writes them there, to change or to send. Needs this version of flok (on the agent's host
+  too), the relay and the app; the rest here needs the app only.
 - **The raw keys are there when they are of use.** They open by themselves when the agent waits on
   something the app has no buttons for; otherwise a **Keys** button under the reply field shows them.
 - **Stop** takes the send button's place while the agent works and nothing is written, and pulses as

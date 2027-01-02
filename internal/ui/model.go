@@ -664,8 +664,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.captureSubs(), m.feedSubs(), m.linkTick())
 	case linkScreensMsg:
-		for ref, text := range msg.screens {
-			m.linker.Screen(ref, text)
+		for _, sc := range msg.screens {
+			m.linker.Screen(sc)
 		}
 		return m, nil
 	case linkFeedsMsg:

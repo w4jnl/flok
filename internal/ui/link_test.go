@@ -106,7 +106,7 @@ func TestLinkCommands(t *testing.T) {
 		t.Fatalf("subscribe: subs=%v ticking=%v cmd=%v", m.linkSubs, m.linkTicking, cmd != nil)
 	}
 	sm, ok := run(m.captureSubs()).(linkScreensMsg)
-	if !ok || sm.screens["%1"] != "Allow Bash? [y/n]\n" {
+	if !ok || len(sm.screens) != 1 || sm.screens[0].Pane != "%1" || sm.screens[0].Text != "Allow Bash? [y/n]\n" {
 		t.Fatalf("captured: %#v", sm)
 	}
 	if m.linkCommand(link.Command{Kind: "subscribe", Pane: "%7", On: true}); m.linkSubs["%7"] {

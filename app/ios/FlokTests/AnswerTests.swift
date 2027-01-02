@@ -216,6 +216,21 @@ struct PresenceTests {
         #expect(shown(Made.agent("", state: "idle"), true) && !shown(Made.agent(#","reason":"plan""#, state: "blocked"), false), "the user's button wins")
     }
 
+    @Test func aSuggestionIsOfferedToAnEmptyReply() throws {
+        var draft = Draft()
+        func offered(_ words: String?, _ state: String = "idle", live: Bool = true) -> String? {
+            Suggestion.offered(words, agent: Made.agent("", state: state), live: live, draft: draft)
+        }
+        #expect(offered("yes, run it") == "yes, run it" && offered("yes", "done") == "yes" && offered("yes", "paused") == "yes")
+        #expect(offered(nil) == nil && offered("  ") == nil && offered("yes", live: false) == nil)
+        #expect(offered("yes", "working") == nil && offered("yes", "blocked") == nil, "it does not wait for a prompt")
+        draft.write("no", seeing: nil)
+        #expect(offered("yes") == nil, "what is being written stays")
+        let old = try Wire.decoder.decode(Screen.self, from: Data(#"{"pane":"%1","text":"x"}"#.utf8))
+        let new = try Wire.decoder.decode(Screen.self, from: Data(#"{"pane":"%1","text":"x","suggest":"yes"}"#.utf8))
+        #expect(old.suggest == nil && new.suggest == "yes")
+    }
+
     @Test func theLogOpensOnlyWhereThereIsOne() {
         func pick(log: Bool, _ visit: AgentPane?, _ kept: AgentPane?) -> AgentPane {
             PaneChooser.pick(hasFeed: true, hasLog: log, thisVisit: visit, askedAtOpen: false, remembered: kept, openOnScreen: false)

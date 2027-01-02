@@ -191,8 +191,9 @@ type Event struct {
 
 // Screen is a pane's visible text, streamed while someone subscribed to it.
 type Screen struct {
-	Pane string `json:"pane"`
-	Text string `json:"text"`
+	Pane    string `json:"pane"`
+	Text    string `json:"text"`
+	Suggest string `json:"suggest,omitempty"` // what the agent proposes to say next, dim in its empty prompt (poller.Shown)
 }
 
 // LogQuery is what the app asks of an agent's session log: a page of turns, the one before a

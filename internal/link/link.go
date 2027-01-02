@@ -107,12 +107,12 @@ type Client struct {
 
 	mu      sync.Mutex
 	status  Status
-	snap    *snapshot.Snapshot // latest, not yet sent
-	sent    []byte             // body of the last snapshot sent on this connection
-	screens map[string]string  // latest text per pane, not yet sent
-	shown   map[string]string  // last text sent per pane on this connection
-	queue   []wire.Frame       // events and acks, in order
-	held    []wire.Frame       // events waiting for the snapshot they belong to (Publish releases them)
+	snap    *snapshot.Snapshot     // latest, not yet sent
+	sent    []byte                 // body of the last snapshot sent on this connection
+	screens map[string]wire.Screen // latest per pane, not yet sent
+	shown   map[string]wire.Screen // last sent per pane on this connection
+	queue   []wire.Frame           // events and acks, in order
+	held    []wire.Frame           // events waiting for the snapshot they belong to (Publish releases them)
 	holdT   *time.Timer
 	wake    chan struct{}
 	lastAll *snapshot.Snapshot // the latest snapshot ever, resent on every connection
@@ -158,7 +158,7 @@ func New(cfg Config) *Client {
 	}
 	return &Client{cfg: cfg, url: u, msgs: make(chan Msg, 64), done: make(chan struct{}), wake: make(chan struct{}, 1),
 		flip: make(chan struct{}, 1), off: cfg.Off,
-		screens: map[string]string{}, shown: map[string]string{}, status: Status{State: st, Since: time.Now(), URL: u, Encrypted: cfg.Pin != ""}}
+		screens: map[string]wire.Screen{}, shown: map[string]wire.Screen{}, status: Status{State: st, Since: time.Now(), URL: u, Encrypted: cfg.Pin != ""}}
 }
 
 // TunnelURL is the relay's encrypted link next to a link URL: /link becomes /link/tls.
@@ -286,7 +286,7 @@ func (c *Client) dropLocked() {
 		c.holdT = nil
 	}
 	c.queue, c.held = nil, nil
-	c.screens = map[string]string{}
+	c.screens = map[string]wire.Screen{}
 }
 
 func (c *Client) isOff() bool {
@@ -350,14 +350,14 @@ func (c *Client) releaseLocked() {
 	}
 }
 
-// Screen queues a captured pane's text; an unchanged screen is not sent again.
-func (c *Client) Screen(pane, text string) {
+// Screen queues a captured pane's screen; an unchanged screen is not sent again.
+func (c *Client) Screen(sc wire.Screen) {
 	c.mu.Lock()
 	if c.off {
 		c.mu.Unlock()
 		return
 	}
-	c.screens[pane] = text
+	c.screens[sc.Pane] = sc
 	c.mu.Unlock()
 	c.kick()
 }
@@ -637,7 +637,7 @@ func (c *Client) session(ctx context.Context) (State, string) {
 	// a fresh connection knows nothing: the latest snapshot goes first, every screen again
 	c.mu.Lock()
 	c.sent = nil
-	c.shown = map[string]string{}
+	c.shown = map[string]wire.Screen{}
 	if c.lastAll != nil {
 		c.snap = c.lastAll
 	}
@@ -868,13 +868,13 @@ func (c *Client) flush(write func(wire.Frame) error) error {
 			c.queue = c.queue[1:]
 			f = &q
 		default:
-			for pane, text := range c.screens {
+			for pane, sc := range c.screens {
 				delete(c.screens, pane)
-				if c.shown[pane] == text {
+				if c.shown[pane] == sc {
 					continue
 				}
-				c.shown[pane] = text
-				f = &wire.Frame{Type: wire.TypeScreen, Screen: &wire.Screen{Pane: pane, Text: text}}
+				c.shown[pane] = sc
+				f = &wire.Frame{Type: wire.TypeScreen, Screen: &sc}
 				break
 			}
 		}

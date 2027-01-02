@@ -60,15 +60,15 @@ func TestCaptureAllFallsBackForMissingPane(t *testing.T) {
 func TestCaptureShownTakesRowsApart(t *testing.T) {
 	f := &tmuxtest.Fake{Screens: map[string]string{"%1": "│ text\n│ more\n", "%2": "two\n"}}
 	got := CaptureShown(f, []string{"%1", "%2"})
-	if got["%1"] != f.Screens["%1"] || got["%2"] != f.Screens["%2"] || len(f.Calls) != 1 {
-		t.Fatalf("got %q in %d calls", got, len(f.Calls))
+	if got["%1"].Text != f.Screens["%1"] || got["%2"].Text != f.Screens["%2"] || len(f.Calls) != 1 {
+		t.Fatalf("got %v in %d calls", got, len(f.Calls))
 	}
 	for i, a := range f.Calls[0] {
 		if a == "-J" {
 			t.Errorf("the phone's capture joins wrapped lines: %q", f.Calls[0])
 		}
-		if a == "capture-pane" && (f.Calls[0][i+1] != "-p" || f.Calls[0][i+2] != "-t") {
-			t.Errorf("want capture-pane -p -t <pane>, got %q", f.Calls[0][i:])
+		if a == "capture-pane" && (f.Calls[0][i+1] != "-p" || f.Calls[0][i+2] != "-e" || f.Calls[0][i+3] != "-t") {
+			t.Errorf("want capture-pane -p -e -t <pane>, got %q", f.Calls[0][i:])
 		}
 	}
 	// the rules' capture still joins, with the scrollback it is given

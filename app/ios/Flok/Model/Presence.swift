@@ -110,6 +110,17 @@ enum KeysChooser {
     }
 }
 
+/// The agent's own proposal for the next prompt, as a button over the reply field.
+enum Suggestion {
+    /// Only while the agent waits for a prompt and nothing is written: a tap fills the field, and
+    /// it goes out like words typed there.
+    static func offered(_ words: String?, agent a: Agent?, live: Bool, draft: Draft) -> String? {
+        guard live, let a, a.state != .working, a.state != .blocked, !draft.hasContent, !draft.sending else { return nil }
+        guard let words = words?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty else { return nil }
+        return words
+    }
+}
+
 /// Which view an agent opens on.
 enum PaneChooser {
     /// The user's switch during this visit, else the screen while a permission is asked (the
