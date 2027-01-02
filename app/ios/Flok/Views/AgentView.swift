@@ -31,6 +31,9 @@ struct AgentView: View {
     @State private var showVoiceLanguages = false // Settings › Voice › Languages, from the mic's menu
     @State private var form: OpenForm? // the agent's question form, filled in natively
     @State private var clipboardHasImage = UIPasteboard.general.hasImages // shows the paste button
+    @State private var keysChoice: Bool? // the user's show/hide of the key row; nil = what the agent waits for decides
+    @State private var writing = false // the full-screen editor is open
+    @State private var sendAfter: SendAfter? // Send was tapped in the editor: done once it is closed, as a question may follow
     @FocusState private var typing: Bool
 
     /// A question before something is sent, with what the user saw when they asked for it.
@@ -43,6 +46,8 @@ struct AgentView: View {
         var what: What
         var seen: AnswerExpect?
     }
+
+    private struct SendAfter { var seen: AnswerExpect? }
 
     private struct OpenForm: Identifiable {
         let id = UUID()
@@ -59,6 +64,11 @@ struct AgentView: View {
     /// Landscape on a phone: little height, so the chrome shrinks to two thin strips.
     private var compact: Bool { vClass == .compact }
     private var inputShown: Bool { inputChoice ?? !compact }
+    private var keysShown: Bool {
+        KeysChooser.pick(choice: keysChoice, agent: found?.1, takesForms: found?.0.takesForms ?? false)
+    }
+    /// The send button's place holds Stop while the agent works and nothing is written.
+    private var offersStop: Bool { found?.1.state == .working && !draft.hasContent && !draft.sending && !voice.listening }
     private var takesFiles: Bool { found?.0.takesFiles ?? false }
     /// Whether there is a feed to switch to: the instance sends one, and it did not say this
     /// agent has none (a note alone: Copilot, no hooks, a plain-mode host). Without one the
@@ -106,7 +116,7 @@ struct AgentView: View {
                     .confirmationDialog(askTitle, isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), titleVisibility: .visible, presenting: ask) { q in
                         switch q.what {
                         case .interrupt: Button("Interrupt", role: .destructive) { Task { await send(keys: ["C-c"], seen: q.seen) } }
-                        case .escape: Button("Send Esc", role: .destructive) { Task { await send(keys: ["Escape"], seen: q.seen) } }
+                        case .escape: Button("Stop (Esc)", role: .destructive) { Task { await send(keys: ["Escape"], seen: q.seen) } }
                         case .send(let check):
                             Button("Send anyway", role: .destructive) {
                                 var force = false
@@ -144,6 +154,16 @@ struct AgentView: View {
             .ignoresSafeArea()
         }
         .sheet(isPresented: $showVoiceLanguages) { NavigationStack { VoiceLanguagesView() } }
+        .sheet(isPresented: $writing, onDismiss: {
+            guard let s = sendAfter else { return }
+            sendAfter = nil
+            trySend(s.seen)
+        }) {
+            ReplyEditor(name: name, text: Binding(get: { draft.text }, set: { write($0) }), sending: draft.sending) {
+                sendAfter = SendAfter(seen: self.seen)
+                writing = false
+            }
+        }
         .sheet(item: $form) { f in
             QuestionFormView(agentName: f.name, form: f.form) { body in await submitForm(body, seen: f.seen) }
         }
@@ -182,6 +202,8 @@ struct AgentView: View {
                 flash(new == nil ? "the question is answered" : "the agent asks something else now")
             }
         }
+        // a new wait: keys put away before it may be needed now
+        .onChange(of: seen) { _, now in if now?.isBlocked == true, keysChoice == false { keysChoice = nil } }
         .onChange(of: voice.live) { _, live in if voice.listening { write(voiceBase + live) } } // the words as they come
     }
 
@@ -194,30 +216,25 @@ struct AgentView: View {
         }
         if let e = voice.lastError { voiceBar(e) }
         if inputShown {
-            // The keys and the controls each have a place of their own: nothing floats over
-            // anything (the keyboard's own toolbar did, over the send button, on iOS 26 and later).
-            HStack(spacing: 0) {
-                KeyBar(form: found?.1.asksForm ?? false) { key in press(key, seen: seen) }.clipped()
-                BounceButton { inputChoice = false; typing = false } label: { Image(systemName: "chevron.down").fontWeight(.semibold) }
-                    .accessibilityLabel("Hide the keys and the reply field")
-                    .padding(.trailing, 6)
+            // A place for each: the keys when they are of use, the field at the full width, its
+            // buttons under it. Nothing floats over anything (the keyboard's own toolbar did, over
+            // the send button, on iOS 26 and later). Landscape has the width and not the height.
+            if keysShown {
+                KeyBar(form: found?.1.asksForm ?? false) { key in press(key, seen: seen) }
             }
             attachmentRow
-            Group {
-                if typeSize.isAccessibilitySize { // large text: the field needs the width for itself
-                    VStack(spacing: 6) {
-                        field(seen)
-                        HStack(spacing: 6) { Spacer(); controls(seen) }
-                    }
-                } else {
-                    HStack(alignment: .bottom, spacing: 6) {
-                        field(seen)
-                        controls(seen)
-                    }
-                }
+            if !voice.listening, let words = Suggestion.offered(relay.suggestions[target], agent: found?.1, live: isLive, draft: draft) {
+                suggestionButton(words, seen)
+            }
+            let row = compact && !typeSize.isAccessibilitySize
+            let layout = row ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
+            layout { // one layout that changes, not two: the field keeps the keyboard when the phone turns
+                field(seen)
+                HStack(spacing: 6) { controls(seen, spread: !row) }
             }
             .padding(.horizontal, 10).padding(.vertical, compact ? 2 : 6)
             .frame(maxWidth: 760)
+            .layoutPriority(1) // what is being written comes before the feed, which would take half
             if let notice {
                 Text(notice).font(.footnote).foregroundStyle(.secondary).padding(.bottom, 4)
             }
@@ -226,7 +243,7 @@ struct AgentView: View {
                 if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
                 Spacer()
                 BounceButton { inputChoice = true } label: { Image(systemName: "chevron.up").fontWeight(.semibold) }
-                    .accessibilityLabel("Show the keys and the reply field")
+                    .accessibilityLabel("Show the reply field")
             }
             .padding(.horizontal, 12)
         }
@@ -242,38 +259,81 @@ struct AgentView: View {
         }
     }
 
-    private func field(_ seen: AnswerExpect?) -> some View {
-        TextField(placeholder, text: Binding(get: { draft.text }, set: { typed($0, seen) }), axis: .vertical)
-            .lineLimit(1...5)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
-            .submitLabel(.send)
-            .focused($typing)
-            .onSubmit { trySend(seen) }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .frame(minHeight: SpringyButton.target)
-            .background(Color(UIColor.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(UIColor.separator), lineWidth: 1))
-            .accessibilityLabel("Reply")
+    /// What the agent proposes to say next: a tap writes it in the field, to change or to send.
+    private func suggestionButton(_ words: String, _ seen: AnswerExpect?) -> some View {
+        BounceButton(look: .tinted) { write(words) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles").accessibilityHidden(true)
+                Text(words).lineLimit(compact ? 1 : 3).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.down.left").font(.footnote.weight(.semibold)).accessibilityHidden(true)
+            }
+            .font(.subheadline)
+        }
+        .padding(.horizontal, 10).padding(.top, compact ? 2 : 6)
+        .frame(maxWidth: 760)
+        .accessibilityLabel("Suggested reply: \(words)")
+        .accessibilityHint("Writes it in the reply field")
     }
 
-    @ViewBuilder private func controls(_ seen: AnswerExpect?) -> some View {
+    private func field(_ seen: AnswerExpect?) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            TextField(placeholder, text: Binding(get: { draft.text }, set: { typed($0, seen) }), axis: .vertical)
+                .lineLimit(1...(compact ? 3 : typeSize.isAccessibilitySize ? 5 : 10))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.send)
+                .focused($typing)
+                .onSubmit { trySend(seen) }
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .frame(minHeight: SpringyButton.target)
+                .accessibilityLabel("Reply")
+            if typing || !draft.text.isEmpty, !voice.listening { // from the first word: only there is Return a new line
+                BounceButton { typing = false; writing = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.footnote.weight(.semibold)) }
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .accessibilityLabel("Write on the full screen")
+            }
+        }
+        .background(Color(UIColor.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(UIColor.separator), lineWidth: 1))
+    }
+
+    /// The buttons of the reply: what goes with it on the left, putting things away and sending
+    /// it on the right.
+    @ViewBuilder private func controls(_ seen: AnswerExpect?, spread: Bool) -> some View {
         Group {
+            BounceButton(look: .tinted) { keysChoice = !keysShown } label: {
+                HStack(spacing: 4) {
+                    Text("Keys")
+                    Image(systemName: keysShown ? "chevron.down" : "chevron.up").font(.caption2.weight(.bold))
+                }
+                .font(.subheadline.weight(.semibold)).fixedSize()
+            }
+            .accessibilityLabel(keysShown ? "Hide the keys" : "Show the keys")
+            attachMenu
+            if takesFiles, clipboardHasImage { pasteButton }
+            VoiceButton(voice: voice, language: settings.voiceLocale, languages: VoiceLanguages.offered(chosen: settings.voiceLanguages, current: settings.voiceLocale),
+                        onTap: { voiceTap(seen) }, onPick: { voicePick($0, seen) }, onMore: { showVoiceLanguages = true })
+            if spread { Spacer(minLength: 0) }
             if typing {
-                BounceButton(look: .tinted) { typing = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
+                BounceButton { typing = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
                     .accessibilityLabel("Hide the keyboard")
             } else {
-                if takesFiles, clipboardHasImage { pasteButton }
-                attachMenu
-                VoiceButton(voice: voice, language: settings.voiceLocale, languages: VoiceLanguages.offered(chosen: settings.voiceLanguages, current: settings.voiceLocale),
-                            onTap: { voiceTap(seen) }, onPick: { voicePick($0, seen) }, onMore: { showVoiceLanguages = true })
+                BounceButton { inputChoice = false } label: { Image(systemName: "chevron.down").fontWeight(.semibold) }
+                    .accessibilityLabel("Hide the reply field")
             }
-            BounceButton(look: .prominent, firm: true) { trySend(seen) } label: {
-                if draft.sending { ProgressView() } else { Image(systemName: "paperplane.fill") }
+            if offersStop {
+                BounceButton(look: .danger, firm: true) { ask = Ask(what: .escape, seen: seen) } label: { Image(systemName: "stop.fill") }
+                    .modifier(Pulse(active: isLive)) // what is not connected may have finished long ago
+                    .accessibilityLabel("Stop the agent")
+            } else {
+                BounceButton(look: .prominent, firm: true) { trySend(seen) } label: {
+                    if draft.sending { ProgressView() } else { Image(systemName: "paperplane.fill") }
+                }
+                .disabled(!draft.hasContent || draft.sending)
+                .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityLabel(draft.sending ? "Sending" : "Send")
             }
-            .disabled(!draft.hasContent || draft.sending)
-            .keyboardShortcut(.return, modifiers: .command)
-            .accessibilityLabel(draft.sending ? "Sending" : "Send")
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
@@ -641,7 +701,7 @@ struct AgentView: View {
     private var askTitle: String {
         switch ask?.what {
         case .interrupt: "Send Ctrl-C to \(name)?"
-        case .escape: "Esc interrupts \(name), which is working."
+        case .escape: "Stop \(name)? It is working."
         case .send(let check): check.question
         case nil: ""
         }
@@ -694,6 +754,7 @@ struct AgentView: View {
             Haptics.failed()
             let f = SendFailure(error)
             failure = f
+            keysChoice = true // the form may stand half filled: the keys finish it
             return f.text
         }
     }
@@ -951,6 +1012,37 @@ struct KeyBar: View {
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
+        }
+    }
+}
+
+/// A long reply on the whole screen. Return is a new line here; the words are the same draft, so
+/// closing it loses nothing.
+struct ReplyEditor: View {
+    let name: String
+    @Binding var text: String
+    let sending: Bool
+    let onSend: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($focused)
+                .padding(.horizontal, 12)
+                .accessibilityLabel("Reply")
+                .navigationTitle("Reply to \(name)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Send", action: onSend).disabled(text.isEmpty || sending)
+                    }
+                }
+                .onAppear { focused = true }
         }
     }
 }

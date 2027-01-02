@@ -94,6 +94,33 @@ struct PermissionPrompt: Equatable, Sendable {
     static let deny = ["Escape"]
 }
 
+/// Whether the row of raw keys stands over the reply field. The app has buttons of its own for
+/// what it can read (a permission, a question form); the keys are for the rest.
+enum KeysChooser {
+    /// The user's Keys button, else only while the agent waits on something without such
+    /// buttons, or flok cannot tell what it does.
+    static func pick(choice: Bool?, agent a: Agent?, takesForms: Bool) -> Bool {
+        if let choice { return choice }
+        guard let a else { return false }
+        switch a.state {
+        case .blocked: return !a.asksPermission && !(a.asksForm && takesForms)
+        case .unknown: return true
+        default: return false
+        }
+    }
+}
+
+/// The agent's own proposal for the next prompt, as a button over the reply field.
+enum Suggestion {
+    /// Only while the agent waits for a prompt and nothing is written: a tap fills the field, and
+    /// it goes out like words typed there.
+    static func offered(_ words: String?, agent a: Agent?, live: Bool, draft: Draft) -> String? {
+        guard live, let a, a.state != .working, a.state != .blocked, !draft.hasContent, !draft.sending else { return nil }
+        guard let words = words?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty else { return nil }
+        return words
+    }
+}
+
 /// Which view an agent opens on.
 enum PaneChooser {
     /// The user's switch during this visit, else the screen while a permission is asked (the

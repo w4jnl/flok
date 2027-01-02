@@ -242,6 +242,7 @@ struct AgentEvent: Decodable, Sendable, Identifiable {
 struct Screen: Decodable, Sendable {
     var pane: String
     var text: String
+    var suggest: String? // what the agent proposes to say next (Claude Code's dim words); an older flok or relay sends none
 }
 
 /// One entry of an agent's feed: what the user typed (`prompt`), what the agent wrote (`text`,

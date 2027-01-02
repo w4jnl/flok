@@ -102,7 +102,7 @@ notifications too" turns that off). A simulator build needs signing (`-allowProv
 
 Answers go through the relay's allowlist: text (a short line typed as keys, a longer or
 multi-line one pasted through a tmux buffer, with an instance that takes it), the named keys
-the key bar offers (Enter, Esc, arrows, Tab, Backspace; Ctrl-C behind a confirmation) and up to
+the key row offers (Enter, Esc, arrows, Tab, Backspace; Ctrl-C behind a confirmation) and up to
 six files (images shrunk here to about 1568 px as JPEG, or PDFs; the instance saves them next to
 the agent and types their paths after the words, which Claude Code and Copilot read). Approve on
 a permission push sends Enter (the highlighted choice), Deny sends Escape; Reply… on the others
@@ -115,7 +115,7 @@ through stays in the draft with the reason (`Model/Drafts.swift`, one per agent,
 question Claude Code asks with its form comes as the form itself (`Views/QuestionFormView.swift`,
 the choices in `FormDraft`): the phone sends the choices, the instance presses them into the
 agent's own form key by key and reads the screen after each, so Claude gets what a keyboard
-would have typed; the key bar under such a screen offers the form's keys for the rest.
+would have typed; the key row under such a screen offers the form's keys for the rest.
 Everything is logged on the instance in `events.log`, by size and file name, never the text.
 The app keeps the relay address and the phone's key (the keychain group the extensions read;
 a start before the phone's first unlock, which iOS allows for a push, finds the keychain shut

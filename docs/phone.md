@@ -113,16 +113,21 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   the Mac refuses it. Words sent to such an agent are asked about first, since the Enter after
   them would approve. What could not be sent stays in the field with the reason, one draft per
   agent, and *Not connected · last update 14:02* says when the picture is old.
-  Below it a key bar (`1 2 3 y n ↵ esc ↑ ↓`, Ctrl-C behind a
-  confirmation) and a reply field. When Claude Code asks with its question form (tabs, numbered
+  Below it a reply field, which grows to ten lines. Return sends; the button in the field's
+  corner, there while you write, opens the text on the whole screen, where Return is a new line. While the agent works and
+  nothing is written, the send button is a pulsing **Stop** (Esc, asked about first). **Keys** opens a row
+  of raw keys (`1 2 3 y n ↵ esc ↑ ↓`; Ctrl-C is in the ⋯ menu); it opens by itself when the agent waits
+  on something the app has no buttons for, such as a menu of its own. When Claude Code suggests what
+  to say next (the dim words in its empty prompt), they stand on a button over the field: a tap
+  writes them there, to change or to send. When Claude Code asks with its question form (tabs, numbered
   options, checkboxes), a banner over the screen names the questions and **Answer** opens the
   same form natively: a section per question, rows to tick (several) or pick (one), a field
   for words of your own, Submit. The Mac presses your choices into the agent's own form key by
   key and reads the screen after each, so Claude gets what a keyboard would have typed; if the
   form on the screen does not follow (answered meanwhile, moved), the phone says what did not
-  happen and the key bar, which under such a screen offers the form's keys (digits, Space, the
+  happen and the key row, which under such a screen offers the form's keys (digits, Space, the
   arrows, Enter, Esc), finishes it. A Mac whose flok is older than the form keeps the keys
-  only, and the banner says so. Next to the field a paperclip attaches photos or screenshots, up to six
+  only, and the banner says so. Under the field a paperclip attaches photos or screenshots, up to six
   (shrunk on the phone; the agent gets them as files and reads them); while the clipboard
   holds a picture, the system's paste button stands beside it and attaches that one without
   iOS asking whether flok may paste; and a

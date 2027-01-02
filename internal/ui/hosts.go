@@ -19,6 +19,7 @@ import (
 	"github.com/w4jnl/flok/internal/hosts"
 	"github.com/w4jnl/flok/internal/keys"
 	"github.com/w4jnl/flok/internal/launcher"
+	"github.com/w4jnl/flok/internal/link/wire"
 	"github.com/w4jnl/flok/internal/merge"
 	"github.com/w4jnl/flok/internal/nav"
 	"github.com/w4jnl/flok/internal/notes"
@@ -402,7 +403,7 @@ func (m *Model) onRemote(msg remote.Msg) tea.Cmd {
 	}
 	if msg.Screen != nil {
 		if m.linker != nil {
-			m.linker.Screen(agent.PaneRef{Host: msg.Host, ID: msg.Screen.Pane}.String(), msg.Screen.Text)
+			m.linker.Screen(wire.Screen{Pane: agent.PaneRef{Host: msg.Host, ID: msg.Screen.Pane}.String(), Text: msg.Screen.Text, Suggest: msg.Screen.Suggest})
 		}
 		return nil
 	}

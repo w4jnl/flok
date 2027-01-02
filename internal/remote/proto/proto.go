@@ -86,8 +86,9 @@ type Frame struct {
 
 // Screen is a pane's visible text, sent while captured (the phone is looking at it).
 type Screen struct {
-	Pane string `json:"pane"`
-	Text string `json:"text"`
+	Pane    string `json:"pane"`
+	Text    string `json:"text"`
+	Suggest string `json:"suggest,omitempty"` // what the agent proposes to say next (poller.Shown)
 }
 
 // KeyBind is one mapped key: a tmux key name and the flok key command it runs.

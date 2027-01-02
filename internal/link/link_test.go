@@ -184,8 +184,8 @@ func TestLinkSession(t *testing.T) {
 	if !m.Command.On || m.Command.Pane != "%1" {
 		t.Fatalf("subscribe: %+v", m.Command)
 	}
-	c.Screen("%1", "hello\n")
-	c.Screen("%1", "hello\n") // same text: once
+	c.Screen(wire.Screen{Pane: "%1", Text: "hello\n"})
+	c.Screen(wire.Screen{Pane: "%1", Text: "hello\n"}) // same text: once
 	if f := r.next(t, wire.TypeScreen); f.Screen.Text != "hello\n" {
 		t.Fatalf("screen: %+v", f.Screen)
 	}
@@ -237,7 +237,7 @@ func TestLinkDeflatesWhenTheRelayAgrees(t *testing.T) {
 		t.Fatalf("snap: %+v", f.Snap)
 	}
 	text := strings.Repeat("a screen line that repeats\n", 400)
-	c.Screen("%3", text)
+	c.Screen(wire.Screen{Pane: "%3", Text: text})
 	if f := r.next(t, wire.TypeScreen); f.Screen.Text != text {
 		t.Fatalf("screen of %d bytes came as %d", len(text), len(f.Screen.Text))
 	}
@@ -293,7 +293,7 @@ func TestLinkSwitch(t *testing.T) {
 	}
 	waitMsg(t, c, func(m Msg) bool { return m.Status != nil && m.Status.State == Off })
 	c.Event(wire.Event{Pane: "%1", Agent: "api", Kind: "done"})
-	c.Screen("%1", "while off\n")
+	c.Screen(wire.Screen{Pane: "%1", Text: "while off\n"})
 	c.Ack("a1", "")
 	c.Publish(snapshot.Snapshot{Agents: []snapshot.Agent{{PaneID: "%1", Name: "api", State: agent.Done, Unseen: 1}}})
 	time.Sleep(300 * time.Millisecond) // past the event hold: nothing may be waiting to go

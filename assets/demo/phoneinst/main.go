@@ -150,7 +150,11 @@ func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.
 				log.Printf("%s: %s %s", name, m.Status.State, m.Status.Detail)
 			case m.Command != nil && m.Command.Kind == "subscribe" && m.Command.On:
 				cl.Forget(m.Command.Pane)
-				cl.Screen(m.Command.Pane, screens[m.Command.Pane])
+				sc := wire.Screen{Pane: m.Command.Pane, Text: screens[m.Command.Pane]}
+				if name == "home" && sc.Pane == "%7" {
+					sc.Suggest = "yes, commit it and open a PR"
+				}
+				cl.Screen(sc)
 				cl.Feed(m.Command.Pane, feeds[m.Command.Pane])
 			case m.Command != nil && m.Command.Kind == "log":
 				page, _ := json.Marshal(logOf(m.Command.Log, feeds[m.Command.Pane]))

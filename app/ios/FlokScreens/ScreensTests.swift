@@ -93,6 +93,77 @@ final class ScreensTests: XCTestCase {
         shot("log-turn")
     }
 
+    /// The reply area in its states: nothing to press, writing a long text, the full-screen
+    /// editor, an agent that works, a permission.
+    func testReply() throws {
+        let app = XCUIApplication()
+        let base = ["-relayURL", try XCTUnwrap(env["FLOK_RELAY"]), "-deviceToken", try XCTUnwrap(env["FLOK_DEVICE_TOKEN"])]
+        func open(_ agent: String) {
+            app.terminate()
+            app.launchArguments = base + ["-open", agent]
+            app.launch()
+            XCTAssertTrue(app.buttons["Show the keys"].waitForExistence(timeout: 15), "no reply area for \(agent)")
+            sleep(2)
+        }
+        open("office:%1")
+        shot("reply-idle")
+        app.buttons["Show the keys"].tap()
+        XCTAssertTrue(app.buttons["Key Enter"].waitForExistence(timeout: 3))
+        sleep(1)
+        shot("reply-keys")
+        app.buttons["Hide the keys"].tap()
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Reply' AND elementType IN {49, 52}")).firstMatch
+        field.tap()
+        XCTAssertTrue(app.buttons["Write on the full screen"].waitForExistence(timeout: 3), "no way to a new line while typing")
+        sleep(1)
+        shot("reply-typing")
+        field.typeText("please look at the invoices of last month once more, ")
+        field.typeText("compare them with what the bank says, and write down every one that differs by more than a euro; ")
+        field.typeText("then tell me which of them we have to send again and to whom, before changing anything. ")
+        field.typeText("Leave the ones of December alone, those are still open, and put the list in a file next to the others")
+        sleep(1)
+        shot("reply-long")
+        app.buttons["Write on the full screen"].tap()
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 5), "the editor did not open")
+        let editor = app.textViews.matching(NSPredicate(format: "label == 'Reply'")).firstMatch
+        editor.typeText("\nsecond line")
+        sleep(1)
+        shot("reply-editor")
+        app.buttons["Close"].tap()
+        sleep(1)
+        XCTAssertTrue(((field.value as? String) ?? "").contains("second line"), "the draft did not survive the editor")
+        XCTAssertTrue(app.buttons["Send"].isEnabled)
+        shot("reply-closed")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        if app.buttons["Show the reply field"].exists { app.buttons["Show the reply field"].tap() }
+        sleep(1)
+        shot("reply-landscape")
+        XCUIDevice.shared.orientation = .portrait
+        open("home:%5")
+        for i in 1...4 { // the pulse, at different moments
+            shot("reply-pulse\(i)")
+            usleep(350_000)
+        }
+        app.buttons["Stop the agent"].tap()
+        XCTAssertTrue(app.buttons["Stop (Esc)"].waitForExistence(timeout: 3), "Stop did not ask first")
+        sleep(1)
+        shot("reply-stop")
+        open("home:%7")
+        let suggestion = app.buttons["Suggested reply: yes, commit it and open a PR"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5), "no suggestion")
+        shot("reply-suggestion")
+        suggestion.tap()
+        XCTAssertFalse(suggestion.waitForExistence(timeout: 1), "it stays after it was taken")
+        let filled = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Reply' AND elementType IN {49, 52}")).firstMatch
+        XCTAssertEqual(filled.value as? String, "yes, commit it and open a PR")
+        XCTAssertTrue(app.buttons["Send"].isEnabled)
+        shot("reply-suggestion-taken")
+        open("home:%3")
+        XCTAssertFalse(app.buttons["Key Enter"].exists, "a permission has its own buttons")
+        shot("reply-permission")
+    }
+
     private func shot(_ name: String) {
         let png = XCUIScreen.main.screenshot().pngRepresentation
         try? png.write(to: URL(fileURLWithPath: shots).appendingPathComponent(name + ".png"))

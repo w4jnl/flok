@@ -302,7 +302,7 @@ type server struct {
 	// panes whose screen the local side streams to the phone: captured once a second on the
 	// poller's goroutine (one tmux call), sent when the text changed; lastScreen lives there too
 	captured   map[string]bool
-	lastScreen map[string]string
+	lastScreen map[string]poller.Shown
 	tails      map[string]*feedSub // on the poller's goroutine like lastScreen
 	// the sessions' records for the flok that claimed them (notes frame): every 2 s the
 	// journals that changed since the claim's cursor and since they were last sent go out
@@ -320,7 +320,7 @@ type feedSub struct {
 
 func newServer(d ServeDeps, p *poller.Poller, keys *Keys, write func(proto.Frame) error, enqueue func(func()) bool, debugf func(string, ...any)) *server {
 	return &server{d: d, p: p, keys: keys, write: write, enqueue: enqueue, debugf: debugf,
-		captured: map[string]bool{}, lastScreen: map[string]string{}, tails: map[string]*feedSub{}, notesSent: map[string]time.Time{}}
+		captured: map[string]bool{}, lastScreen: map[string]poller.Shown{}, tails: map[string]*feedSub{}, notesSent: map[string]time.Time{}}
 }
 
 // handle runs one frame of the local side; an error is a broken connection.
@@ -468,12 +468,12 @@ func (s *server) captureTick() {
 		panes = append(panes, pane)
 	}
 	s.enqueue(func() {
-		for pane, text := range poller.CaptureShown(s.d.Inner, panes) {
-			if s.lastScreen[pane] == text {
+		for pane, now := range poller.CaptureShown(s.d.Inner, panes) {
+			if s.lastScreen[pane] == now {
 				continue
 			}
-			s.lastScreen[pane] = text
-			_ = s.write(proto.Frame{Type: proto.TypeScreen, Screen: &proto.Screen{Pane: pane, Text: text}})
+			s.lastScreen[pane] = now
+			_ = s.write(proto.Frame{Type: proto.TypeScreen, Screen: &proto.Screen{Pane: pane, Text: now.Text, Suggest: now.Suggest}})
 		}
 		if s.d.Store == nil {
 			return

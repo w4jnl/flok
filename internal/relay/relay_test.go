@@ -304,7 +304,7 @@ func TestRelayEndToEnd(t *testing.T) {
 	if c.Kind != "subscribe" || !c.On || c.Pane != "%1" {
 		t.Fatalf("subscribe command: %+v", c)
 	}
-	cl.Screen("%1", "Allow Bash? [y/n]\n")
+	cl.Screen(wire.Screen{Pane: "%1", Text: "Allow Bash? [y/n]\n"})
 	if f := app.next(t, func(f wire.Frame) bool { return f.Type == wire.TypeScreen }); f.Screen.Text != "Allow Bash? [y/n]\n" || f.Instance != "home" {
 		t.Fatalf("screen: %+v", f)
 	}
@@ -347,7 +347,7 @@ func TestRelayEndToEnd(t *testing.T) {
 		if c.Kind != "subscribe" || !c.On || c.Pane != "%1" {
 			t.Errorf("one look subscribes: %+v", c)
 		}
-		cl.Screen("%1", "fresh\n")
+		cl.Screen(wire.Screen{Pane: "%1", Text: "fresh\n"})
 	}()
 	if code, out := api(t, srv, "dev-tok", "GET", "/api/screen?instance=home&pane=%251", nil); code != 200 || out["text"] != "fresh\n" {
 		t.Fatalf("one look: %d %v", code, out)

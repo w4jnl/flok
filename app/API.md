@@ -129,7 +129,7 @@ Relay → app:
 {"type":"instances","instances":[Instance…],"tenant_info":{"id","name"}}   on connect: every instance of this phone's tenant, and the tenant (sent again when it is renamed)
 {"type":"instance","instance":"home","inst":Instance} one changed: online/offline, a new snapshot
 {"type":"event","instance":"home","event":{"pane","host"?,"agent","kind","reason"?,"question"?,"since"?,"at"}}
-{"type":"screen","instance":"home","screen":{"pane","text"}}   while subscribed, when it changed
+{"type":"screen","instance":"home","screen":{"pane","text","suggest"?}}   while subscribed, when it changed; `suggest` is what the agent proposes to say next (Claude Code's dim words in its empty prompt), plain text to offer as a reply
 {"type":"feed","instance":"home","feed":{"pane","reset"?,"note"?,"items"?:[Item…]}}   while subscribed: the agent's feed (below)
 {"type":"ack","id","instance","error"?,"unconfirmed"?}   the outcome of an answer / seen sent on the socket
 ```

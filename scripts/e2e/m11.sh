@@ -161,6 +161,13 @@ hook claude '{"hook_event_name":"PermissionRequest","session_id":"ph1","tool_nam
 expect_soon "the permission request reaches the app as an event" '"type":"event","instance":"e2e","event":."pane":"'"$AGENT"'".*"kind":"blocked"' cat "$T/tail.out"
 expect_soon "… and the phone as a time-sensitive push with the permission category and flok's sound" '^/3/device/e2edevicetoken0001[|]e2e:'"$AGENT"'[|]'"$PROJ"'[|]● wants to run Bash[|]FLOK_PERMISSION[|]1[|]e2e · [^|]+[|]flok-request.caf[|]time-sensitive[|]alert$' cat "$APNS_LOG"
 expect_soon "the subscription streams the agent's screen" '"type":"screen","instance":"e2e","screen":."pane":"'"$AGENT"'"' cat "$T/tail.out"
+# Claude Code's empty prompt box with its dim suggestion, drawn on the agent's terminal; then the same words typed
+suggest_box() { printf '\033[2J\033[H────────\r\n❯\302\240%syes, %s\033[0m\r\n────────\r\n' "$1" "$2"; }
+AGENT_TTY=$(IN display-message -p -t "$AGENT" '#{pane_tty}')
+suggest_box $'\033[2m' 'run it' > "$AGENT_TTY"
+expect_soon "the agent's own suggestion comes with the screen, told by its dim style" '"text":"────────\\n❯.yes, run it\\n────────\\n[^"]*","suggest":"yes, run it"' cat "$T/tail.out"
+suggest_box '' 'typed' > "$AGENT_TTY"
+expect_soon "… and words typed there are not one" '"text":"────────\\n❯.yes, typed\\n────────[^"]*"\}' cat "$T/tail.out"
 expect "one look at the screen (the notification's expanded view)" '"pane":"'"$AGENT"'","text":"' "$(GET "/api/screen?instance=e2e&pane=$(printf %s "$AGENT" | sed 's/%/%25/')")"
 expect_soon "… and the agent's feed, read from its transcript: a reset with the prompt and the tool as one line" '"type":"feed","instance":"e2e","feed":."pane":"'"$AGENT"'","reset":true,"items":\[."id":"u1","kind":"prompt",[^]]*"text":"run the tests please"\},\{"id":"a1","kind":"tool",[^]]*"text":"Ran Run the tests","tool":"Bash"' cat "$T/tail.out"
 transcript_line assistant a2 2 '{"type":"text","text":"All green."}' >> "$T/ph1.jsonl"
@@ -245,6 +252,8 @@ kill "$TAIL_PID" 2>/dev/null || true
 "$RELAY" tail -url "http://127.0.0.1:$RELAY_PORT" -token "$DEV_TOK" -subscribe "e2e:beta:$BPANE" > "$T/tail.out" 2>&1 &
 TAIL_PID=$!
 expect_soon -t 10 "beta's screen streams through serve, the sidebar and the relay" '"type":"screen","instance":"e2e","screen":."pane":"beta:'"$BPANE"'","text":".*\\nn *\\n' cat "$T/tail.out"   # 3.2a pads captured lines with blanks
+suggest_box $'\033[2m' 'on beta' > "$(tmux -S "$HOST_beta_SOCK" display-message -p -t "$BPANE" '#{pane_tty}')"
+expect_soon -t 10 "beta's suggestion comes the same way" '"pane":"beta:'"$BPANE"'","text":"[^"]*","suggest":"yes, on beta"' cat "$T/tail.out"
 expect_soon -t 10 "beta's feed comes the same way, read by its serve" '"type":"feed","instance":"e2e","feed":."pane":"beta:'"$BPANE"'","reset":true,"items":\[."id":"rb1a","kind":"text",[^]]*"text":"On beta."' cat "$T/tail.out"
 { transcript_line user rb1u 6 '{"type":"text","text":"and on beta?"}'; transcript_line assistant rb1b 7 '{"type":"text","text":"There too."}'; } >> "$T/rb1.jsonl"
 expect "beta's log is read by the flok there" '"state":"blocked".*"turns":\[.*"text":"and on beta\?"\}\],"reply":"There too\."' "$(GET "/api/log?instance=e2e&pane=beta:$(printf %s "$BPANE" | sed 's/%/%25/')")"
