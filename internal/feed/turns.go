@@ -41,6 +41,7 @@ type Turn struct {
 	Ended   time.Time `json:"ended,omitzero"` // the last thing that happened in it
 	State   string    `json:"state"`
 	Tools   int       `json:"tools,omitempty"`
+	Images  int       `json:"images,omitempty"` // pictures the agent sent in it
 	Doing   string    `json:"doing,omitempty"`  // an open turn's last tool line
 	Cleared time.Time `json:"cleared,omitzero"` // the conversation was cleared just before this turn
 }
@@ -358,6 +359,8 @@ func (b *builder) add(off int64, it Item, m Mark, ok bool) {
 	case KindTool:
 		cur.State, cur.Ended, cur.Doing = TurnOpen, it.At, it.Text
 		cur.Tools++
+	case KindImages:
+		cur.Images += len(it.Images)
 	}
 }
 

@@ -192,7 +192,7 @@ relay passes it on unread and keeps none of it.
 
 ```
 {"kind","state"?,"reason"?,"tag"?,"same"?:true,"page"?:{"turns":[Turn…],"more"?:true},"detail"?:{"turn":Turn,"items":[Item…],"cut"?:true},"note"?}
-Turn = {"cursor","prompts":[{"at","from"?,"text"}],"reply"?,"later"?,"later_at"?,"ended"?,"state":"open"|"done"|"interrupted","tools"?,"doing"?,"cleared"?}
+Turn = {"cursor","prompts":[{"at","from"?,"text"}],"reply"?,"later"?,"later_at"?,"ended"?,"state":"open"|"done"|"interrupted","tools"?,"images"?,"doing"?,"cleared"?}
 ```
 
 Turns are oldest first; without `before` the page is the newest `n` (40, at most 100), with it the
@@ -200,7 +200,7 @@ turns before that cursor, and `more` says there are earlier ones. `turn` asks fo
 its `items` are the feed's. Send the last answer's `tag` with a refresh: nothing new comes back as
 `same` without a page. Cursors and the tag are opaque. `from` is the agent that sent the prompt,
 absent for the user; `later` is what the agent said after its answer, when background work woke it;
-`cleared` marks a `/clear` just before the turn. The last turn is at work only when it is `open` and
+`images` counts the pictures the agent sent in it; `cleared` marks a `/clear` just before the turn. The last turn is at work only when it is `open` and
 the answer's `state` is `working` or `blocked`. `note` says why there is no log.
 
 A **picture** an agent sent comes the same way: a feed item of kind `images` has its caption as `text`

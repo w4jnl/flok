@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -23,7 +24,14 @@ type LogDeps struct {
 	Every time.Duration
 	Read  func(ctx context.Context, q sessionlog.Query) (sessionlog.Answer, error)
 	Copy  func(text string) error
+	Show  func(ctx context.Context, pics []LogPicture) error // in a viewer of their own
 	Now   func() time.Time
+}
+
+// LogPicture is a picture the agent sent, with its name.
+type LogPicture struct {
+	Name string
+	feed.Picture
 }
 
 // LogModel is the session log: a row per prompt with the answer in a line, newest at the
@@ -41,6 +49,8 @@ type LogModel struct {
 	older   bool // a page of older turns is on its way
 	err     error
 	said    string // the footer's word on the last key (copied)
+	amiss   bool   // said tells of something that did not work
+	opening bool   // pictures are on their way to the viewer
 	frame   int
 	cur     int // the turn under the cursor
 	top     int // the first line shown
@@ -96,6 +106,10 @@ type logDetailMsg struct {
 	cursor string
 	ans    sessionlog.Answer
 	err    error
+}
+type logShownMsg struct {
+	shown, total int
+	err          error // the first picture's that is not among them
 }
 type logTickMsg struct{}
 type logFrameMsg struct{}
@@ -180,6 +194,9 @@ func (m LogModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if m.detail == nil {
 			m.asked = ""
 		}
+	case logShownMsg:
+		m.opening = false
+		m.said, m.amiss = shownWord(msg)
 	case tea.MouseMsg:
 		switch {
 		case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && m.asked == "" && !m.help:
@@ -281,7 +298,7 @@ func (m *LogModel) askOlder() tea.Cmd {
 }
 
 func (m *LogModel) key(k string, runes []rune) tea.Cmd {
-	m.said = ""
+	m.said, m.amiss = "", false
 	if k == "ctrl+c" {
 		return tea.Quit
 	}
@@ -352,6 +369,8 @@ func (m *LogModel) key(k string, runes []rune) tea.Cmd {
 			}
 		case "t":
 			m.toolsOn = !m.toolsOn
+		case "o":
+			return m.pictures()
 		case "y":
 			if m.detail != nil {
 				m.copy("the answer", answerText(m.detail.Items))
@@ -392,6 +411,8 @@ func (m *LogModel) key(k string, runes []rune) tea.Cmd {
 		}
 	case "enter", "l", "right":
 		return m.open()
+	case "o":
+		return m.pictures()
 	case "y":
 		if m.cur >= 0 && m.cur < len(m.turns) {
 			var t []string
@@ -413,6 +434,76 @@ func (m *LogModel) copy(what, text string) {
 		return
 	}
 	m.said = "copied " + what
+}
+
+// pictures opens all the pictures of the turn under the cursor, or of the one being read, in a
+// viewer: they are told apart there, by looking at them.
+func (m *LogModel) pictures() tea.Cmd {
+	if m.cur < 0 || m.cur >= len(m.turns) || m.d.Show == nil || m.opening {
+		return nil
+	}
+	m.opening, m.said = true, "opening the pictures…"
+	read, show, cursor := m.d.Read, m.d.Show, m.turns[m.cur].Cursor
+	return func() tea.Msg {
+		// each question has its own time: a host sends the pictures one by one
+		ask := func(q sessionlog.Query) (sessionlog.Answer, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			return read(ctx, q)
+		}
+		ans, err := ask(sessionlog.Query{Turn: cursor})
+		if err != nil || ans.Detail == nil {
+			return logShownMsg{err: err}
+		}
+		var out logShownMsg
+		var pics []LogPicture
+		for _, it := range ans.Detail.Items {
+			for i, img := range it.Images {
+				out.total++
+				a, err := ask(sessionlog.Query{Item: it.ID, Index: i})
+				if err == nil && a.Image == nil {
+					err = errors.New("no picture in the answer")
+				}
+				if err != nil {
+					if out.err == nil {
+						out.err = err
+					}
+					continue
+				}
+				pics = append(pics, LogPicture{img.Name, *a.Image})
+			}
+		}
+		out.total = max(out.total, ans.Detail.Turn.Images) // a very long turn leaves items out
+		if len(pics) == 0 {
+			return out
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := show(ctx, pics); err != nil {
+			return logShownMsg{total: out.total, err: err}
+		}
+		out.shown = len(pics)
+		return out
+	}
+}
+
+// shownWord is what the footer says of it, and whether something is missing.
+func shownWord(s logShownMsg) (string, bool) {
+	why := ""
+	if s.err != nil {
+		why = s.err.Error()
+	}
+	switch {
+	case s.shown == 0 && why != "":
+		return why, true
+	case s.total == 0:
+		return "no pictures in this turn", true
+	case s.shown == s.total:
+		return "opened " + plural(s.shown, "picture"), false
+	case why == "":
+		why = "the turn is too long to read whole"
+	}
+	return fmt.Sprintf("opened %d of %s; %s", s.shown, plural(s.total, "picture"), why), true
 }
 
 // answerText is what the agent wrote in a turn, tools left out.
@@ -708,6 +799,12 @@ func (m LogModel) turnLines(i int) []string {
 		}
 		meta += plural(t.Tools, "tool")
 	}
+	if t.Images > 0 {
+		if meta != "" {
+			meta += " · "
+		}
+		meta += plural(t.Images, "picture")
+	}
 	for n, p := range t.Prompts {
 		text := Plain(p.Text)
 		lead, pw := blank, w
@@ -967,6 +1064,7 @@ func (m LogModel) helpLines() []string {
 	row(key, "Enter", "the turn in full")
 	row(key, "n / p", "in a turn: the next, previous prompt")
 	row(key, "t", "in a turn: every tool on its own line")
+	row(key, "o", "open the turn's pictures, all in one viewer")
 	row(key, "/", "find in prompts and answers")
 	row(key, "y", "copy the prompt; in a turn: the answer")
 	row(key, "Esc / q", "back, close")
@@ -1076,21 +1174,32 @@ func (m LogModel) draw() string {
 	}
 	foot := ""
 	key := func(k, what string) string { return fg.Render(k) + dim.Render(" "+what) }
+	var pics []string // the key for them, where there are some
+	if m.cur >= 0 && m.cur < len(m.turns) && m.turns[m.cur].Images > 0 {
+		pics = []string{key("o", "pictures")}
+	}
 	switch {
 	case m.help:
 		foot = key("esc", "back")
 	case m.err != nil:
 		foot = m.style(th.Orange).Render(Plain(oneLine([]rune(m.err.Error()))))
 	case m.said != "":
-		foot = m.style(th.Green).Render(m.said)
+		col := th.Green
+		if m.amiss {
+			col = th.Orange
+		}
+		foot = m.style(col).Render(Plain(oneLine([]rune(m.said))))
 	case m.editing:
 		foot = dim.Render("find: ") + fg.Render(Plain(m.filter)+"▏") + dim.Render("  enter keep · esc clear")
 	case m.asked != "":
-		foot = strings.Join([]string{key("PgUp/PgDn", "page"), key("n/p", "other prompts"), key("t", "tools"), key("y", "copy answer"), key("?", "all keys")}, dim.Render(" · "))
+		keys := []string{key("PgUp/PgDn", "page"), key("n/p", "other prompts"), key("t", "tools"), key("y", "copy answer"), key("?", "all keys")}
+		foot = strings.Join(append(pics, keys...), dim.Render(" · "))
 	case m.filter != "":
 		foot = dim.Render("find: ") + fg.Render(Plain(m.filter)) + dim.Render("  esc clear")
 	default:
-		foot = strings.Join([]string{key("enter", "open"), key("PgUp/PgDn", "page"), key("/", "find"), key("y", "copy"), key("?", "all keys")}, dim.Render(" · "))
+		keys := []string{key("enter", "open")}
+		keys = append(append(keys, pics...), key("PgUp/PgDn", "page"), key("/", "find"), key("y", "copy"), key("?", "all keys"))
+		foot = strings.Join(keys, dim.Render(" · "))
 	}
 	if m.h >= 3 {
 		out = append(out, "", ansi.Truncate(" "+foot, m.w, "…"))

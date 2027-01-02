@@ -320,3 +320,74 @@ func TestLogGreyIsReadable(t *testing.T) {
 		}
 	}
 }
+
+// o opens all of a turn's pictures at once, and says what is missing.
+func TestLogPictures(t *testing.T) {
+	gone := map[string]bool{}
+	sent := 3
+	rig := func(w int) (*logRig, *[]string) {
+		r := newLogRig(t, w, 24, func(q sessionlog.Query) (sessionlog.Answer, error) {
+			at := fmt.Sprint(q.Item, "/", q.Index)
+			switch {
+			case q.Item != "" && gone[at]:
+				return sessionlog.Answer{}, feed.ErrImageGone
+			case q.Item != "":
+				return sessionlog.Answer{Image: &feed.Picture{Mime: "image/png", Data: []byte(at)}}, nil
+			case q.Turn == "c99":
+				return sessionlog.Answer{Detail: &feed.Detail{Turn: feed.Turn{Images: sent}, Items: []feed.Item{{Kind: feed.KindPrompt, Text: "show me"},
+					{ID: "i1", Kind: feed.KindImages, Text: "two", Images: []feed.Image{{Name: "a.png"}, {Name: "b.png"}}},
+					{ID: "i2", Kind: feed.KindImages, Images: []feed.Image{{Name: "c.png"}}}}}}, nil
+			}
+			a, err := pages(q)
+			if a.Page != nil {
+				a.Page.Turns[len(a.Page.Turns)-1].Images = sent
+			}
+			return a, err
+		})
+		shown := &[]string{}
+		r.m.d.Show = func(_ context.Context, pics []LogPicture) error {
+			for _, p := range pics {
+				*shown = append(*shown, p.Name+"="+string(p.Data))
+			}
+			return nil
+		}
+		return r, shown
+	}
+	r, shown := rig(100)
+	r.has("40s · 2 tools · 3 pictures", "enter open · o pictures")
+	r.keys("o")
+	r.has("opened 3 pictures")
+	if got := strings.Join(*shown, " "); got != "a.png=i1/0 b.png=i1/1 c.png=i2/0" {
+		t.Errorf("shown %q", got)
+	}
+	r.keys("enter")
+	r.has("o pictures · PgUp/PgDn page")
+	gone["i1/1"] = true
+	r.keys("o")
+	r.has("opened 2 of 3 pictures; the picture is gone")
+	gone["i1/0"], gone["i2/0"] = true, true
+	*shown = nil
+	r.keys("o")
+	if r.has("the picture is gone"); len(*shown) > 0 || strings.Contains(r.view(), "opened") {
+		t.Errorf("a viewer for nothing: %v", *shown)
+	}
+	// a turn without
+	r.keys("esc", "k")
+	if strings.Contains(r.view(), "o pictures") {
+		t.Error("the key is offered where there are none")
+	}
+	r.keys("o")
+	r.has("no pictures in this turn")
+	// one press at a time, and a viewer that does not start
+	gone = map[string]bool{}
+	r, _ = rig(40)
+	r.m.opening = true
+	r.keys("o")
+	if len(r.asked) != 1 {
+		t.Errorf("asked %+v", r.asked)
+	}
+	r.m.opening = false
+	r.m.d.Show = func(context.Context, []LogPicture) error { return errors.New("no desktop here") }
+	r.keys("o")
+	r.has("no desktop here")
+}
