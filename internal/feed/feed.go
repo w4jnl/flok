@@ -1,6 +1,6 @@
 // Package feed turns an agent's transcript into a readable feed for the phone: the user's
 // prompts, the assistant's text as it was written, and one short line per tool call, nothing
-// of a tool's input or output. Claude Code keeps a session's transcript as JSON lines (the
+// of a tool's input or output but the pictures it sent to the user. Claude Code keeps a session's transcript as JSON lines (the
 // path is in every hook payload); a Tail follows one file and hands out the items that
 // appeared since it last looked.
 package feed
@@ -21,6 +21,7 @@ const (
 	KindPrompt = "prompt" // what the user typed
 	KindText   = "text"   // what the assistant wrote (markdown)
 	KindTool   = "tool"   // a tool call, as one line ("Ran go test ./...", "Read notes.go")
+	KindImages = "images" // pictures the agent sent to the user, Text their caption
 	KindNote   = "note"   // something about the session itself ("Context compacted", "Interrupted")
 )
 
@@ -42,6 +43,8 @@ type Item struct {
 	Text string    `json:"text"`
 	Tool string    `json:"tool,omitempty"` // KindTool: the tool's name, for an icon
 	From string    `json:"from,omitempty"` // KindPrompt: the agent that sent it; "" = the user
+
+	Images []Image `json:"images,omitempty"` // KindImages
 }
 
 // Feed is what travels: the items of one pane. Reset says the list replaces what the reader

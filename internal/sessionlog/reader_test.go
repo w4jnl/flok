@@ -16,6 +16,13 @@ func TestRemoteLog(t *testing.T) {
 			t.Errorf("no %q in %s", want, cmd)
 		}
 	}
+	cmd = remoteCommand(config.Default().Hosts, hosts.Host{Name: "beta"}, "%3", Query{Item: "u'1", Index: 2, Small: true})
+	if !strings.Contains(cmd, " --item ") || !strings.Contains(cmd, " --index 2 --small") {
+		t.Errorf("a picture: %s", cmd)
+	}
+	if _, err := remoteAnswer("beta", nil, "flok log: unexpected argument \"--item\"\n\nusage …", errors.New("exit 2")); err == nil || !strings.Contains(err.Error(), "too old for pictures") {
+		t.Errorf("a flok without pictures: %v", err)
+	}
 	a, err := remoteAnswer("beta", []byte("welcome\n{\"kind\":\"claude\",\"tag\":\"t\"}\n"), "", nil)
 	if err != nil || a.Kind != "claude" {
 		t.Errorf("a talking login script: %+v %v", a, err)

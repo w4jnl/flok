@@ -274,8 +274,8 @@ struct MenuPick: Encodable, Sendable, Equatable {
 }
 
 /// One entry of an agent's feed: what the user typed (`prompt`), what the agent wrote (`text`,
-/// markdown), a tool call in a line (`tool`, with the tool's name), or a word about the session
-/// (`note`). Nothing of a tool's input or output.
+/// markdown), a tool call in a line (`tool`, with the tool's name), pictures it sent (`images`),
+/// or a word about the session (`note`). Nothing else of a tool's input or output.
 struct FeedItem: Decodable, Sendable, Identifiable, Equatable {
     var id: String
     var kind: String
@@ -284,13 +284,20 @@ struct FeedItem: Decodable, Sendable, Identifiable, Equatable {
     var tool: String?
     /// A prompt another agent sent: its name. Nil for the user's own.
     var from: String?
+    /// Pictures the agent sent, `text` their caption; each is fetched by this item's id.
+    var images: [SentImage]?
 
     enum Kind {
         static let prompt = "prompt"
         static let text = "text"
         static let tool = "tool"
         static let note = "note"
+        static let images = "images"
     }
+}
+
+struct SentImage: Decodable, Sendable, Equatable {
+    var name: String
 }
 
 /// A pane's feed as it travels: a `reset` carries the items so far and replaces what the app

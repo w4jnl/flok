@@ -116,7 +116,7 @@ struct AgentView: View {
                 }
                 switch shownPane {
                 case .feed:
-                    FeedView(state: relay.feeds[target]) { typing = false } // a tap puts the keyboard away
+                    FeedView(state: relay.feeds[target], target: target) { typing = false } // a tap puts the keyboard away
                 case .log:
                     LogView(target: target) { typing = false }.id(target)
                 case .screen:

@@ -33,6 +33,7 @@ type entry struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
+	ToolUseResult json.RawMessage `json:"toolUseResult"`
 	// A prompt sent while the agent works is no user line: the turn takes it in as an attachment.
 	Attachment *struct {
 		Type   string          `json:"type"`
@@ -69,7 +70,7 @@ const (
 )
 
 // Parse reads one transcript line for the feed: the user's prompts, those other agents sent,
-// the assistant's text and its tool calls. Everything else is skipped: thinking, tool results,
+// the assistant's text, its tool calls and the pictures it sent. Everything else is skipped: thinking, tool results,
 // a subagent's side chain and reports, the session's bookkeeping, the summary it writes into a
 // user turn after a compaction (the `Context compacted` note stands for it), and the text
 // Claude Code itself puts into a user turn (reminders, task notifications, command output).
@@ -105,6 +106,12 @@ func parseClaude(line []byte) (Item, Mark, bool) {
 	case "user":
 		if e.Message == nil || e.IsCompactSummary || e.TranscriptOnly {
 			return Item{}, MarkNone, false
+		}
+		if caption, images := sentImages(e.ToolUseResult, e.Timestamp); len(images) > 0 {
+			if caption == "" {
+				caption = "Sent " + plural(len(images), "image")
+			}
+			return Item{ID: id(e), Kind: KindImages, At: e.Timestamp, Text: cut(caption, MaxText), Images: images}, MarkNone, true
 		}
 		return prompt(e, e.Origin, e.Message.Content)
 	case "assistant":
@@ -282,6 +289,14 @@ func Line(tool string, input map[string]any) string {
 				if t, _ := q["question"].(string); strings.TrimSpace(t) != "" {
 					line = "Asked: " + first(strings.TrimSpace(t))
 				}
+			}
+		}
+	case "SendUserFile":
+		line = "Sent a file"
+		if files, ok := input["files"].([]any); ok && len(files) > 0 {
+			name, _ := files[0].(string)
+			if line = "Sent " + filepath.Base(name); len(files) > 1 {
+				line = "Sent " + plural(len(files), "file")
 			}
 		}
 	case "EnterPlanMode":

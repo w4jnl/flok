@@ -203,13 +203,17 @@ func (s Screen) Same(o Screen) bool {
 }
 
 // LogQuery is what the app asks of an agent's session log: a page of turns, the one before a
-// turn, or one turn in full. Cursors and the tag are the instance's own words, handed back.
+// turn, one turn in full, or a picture the agent sent. Cursors and the tag are the instance's own words, handed back.
 type LogQuery struct {
 	Pane   string `json:"pane"`
 	Before string `json:"before,omitempty"`
 	Turn   string `json:"turn,omitempty"`
 	Tag    string `json:"tag,omitempty"` // of the answer the app has: nothing new comes back as "same"
 	N      int    `json:"n,omitempty"`
+	// A picture instead of turns: which one of the feed item's images, small for the feed.
+	Item  string `json:"item,omitempty"`
+	Index int    `json:"index,omitempty"`
+	Small bool   `json:"small,omitempty"`
 }
 
 // ByeOff: the link was switched off on the instance (flok link off); it stays away until it is
@@ -243,10 +247,11 @@ const (
 	FeatureExpect   = "expect"    // checks an answer's expect and refuses it when the agent moved on
 	FeatureFeed     = "feed"      // streams a subscribed pane's feed (feed frames) besides its screen
 	FeatureLog      = "log"       // answers questions about an agent's session log (log frames)
+	FeatureImage    = "image"     // names the pictures an agent sent in its feed, and a log frame may ask for one
 )
 
 // InstanceFeatures is what this flok's link advertises.
-var InstanceFeatures = []string{FeatureAnswer, FeatureScreen, FeatureLongText, FeatureFiles, FeaturePhone, FeatureEnroll, FeatureForm, FeatureFeed, FeatureExpect, FeatureLog, FeatureMenu}
+var InstanceFeatures = []string{FeatureAnswer, FeatureScreen, FeatureLongText, FeatureFiles, FeaturePhone, FeatureEnroll, FeatureForm, FeatureFeed, FeatureExpect, FeatureLog, FeatureMenu, FeatureImage}
 
 // MaxFrame bounds one frame from an instance (a snapshot of a busy site is a few hundred KB).
 const MaxFrame = 8 << 20

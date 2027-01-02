@@ -317,7 +317,8 @@ func (m *Model) logCmd(c link.Command) tea.Cmd {
 		m.linker.Ack(c.ID, why)
 		return nil
 	}
-	q, id, l := sessionlog.Query{Before: c.Log.Before, Turn: c.Log.Turn, Tag: c.Log.Tag, N: c.Log.N}, c.ID, m.linker
+	q, id, l := sessionlog.Query{Before: c.Log.Before, Turn: c.Log.Turn, Tag: c.Log.Tag, N: c.Log.N,
+		Item: c.Log.Item, Index: c.Log.Index, Small: c.Log.Small}, c.ID, m.linker
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), logWaitLink)
 		defer cancel()

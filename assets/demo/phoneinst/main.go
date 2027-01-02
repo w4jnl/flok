@@ -7,7 +7,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
+	"image"
+	"image/color"
+	"image/png"
 	"log"
 	"os"
 	"os/signal"
@@ -55,8 +59,13 @@ func main() {
 		{with(ag("%4", "", "infra", "infra", agent.Working), "", "Bash", "terraform plan", 0, ago(95*time.Second)), "api-working.txt"},
 		{with(ag("%1", "", "billing", "billing", agent.Idle), "", "", "", 0, ago(25*time.Minute)), "docs.txt"},
 	}
-	run(*url, *token, *screens, "home", "mac-studio", home, []snapshot.Host{{Name: "beta", Mode: "full", State: "connected", Agents: 1}})
-	run(*url, *token, *screens, "office", "mbp-office", office, nil)
+	sent, err := demoPictures()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(filepath.Dir(sent[0].Path))
+	run(*url, *token, *screens, "home", "mac-studio", home, []snapshot.Host{{Name: "beta", Mode: "full", State: "connected", Agents: 1}}, nil)
+	run(*url, *token, *screens, "office", "mbp-office", office, nil, sent)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	<-sig
@@ -120,9 +129,43 @@ func logOf(q wire.LogQuery, f feed.Feed) sessionlog.Answer {
 	return sessionlog.Answer{Kind: "claude", State: agent.Working, Tag: "demo", Same: q.Tag == "demo", Page: &feed.Page{Turns: turns}}
 }
 
+// demoPictures draws what an agent could have sent: a wide picture and a long one.
+func demoPictures() ([]feed.Image, error) {
+	dir, err := os.MkdirTemp("", "flok-demo")
+	if err != nil {
+		return nil, err
+	}
+	var out []feed.Image
+	for i, size := range []image.Point{{1600, 1000}, {1200, 2600}} {
+		m := image.NewRGBA(image.Rectangle{Max: size})
+		for y := range size.Y {
+			for x := range size.X {
+				c := color.RGBA{40, 42, 54, 255}
+				switch bar := x / 200; {
+				case x%200 > 40 && y > size.Y*(bar*37%70+15)/100 && y < size.Y-80:
+					c = color.RGBA{139, 233, 253, 255}
+				case y < 120:
+					c = color.RGBA{189, 147, 249, 255}
+				}
+				m.SetRGBA(x, y, c)
+			}
+		}
+		name := []string{"invoices-per-month.png", "invoice-page.png"}[i]
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		if err := errors.Join(png.Encode(f, m), f.Close()); err != nil {
+			return nil, err
+		}
+		out = append(out, feed.Image{Name: name, Path: f.Name()})
+	}
+	return out, nil
+}
+
 // run links one instance: its snapshot, then a screen and a feed for every subscription and an
 // ack for every answer.
-func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.Host) {
+func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.Host, sent []feed.Image) {
 	cl := link.New(link.Config{URL: url, Token: token, Name: name, Version: "0.7.0", Hostname: hostname})
 	s := snapshot.Snapshot{Hosts: hosts}
 	screens, feeds := map[string]string{}, map[string]feed.Feed{}
@@ -136,6 +179,11 @@ func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.
 		}
 		if b, err := os.ReadFile(filepath.Join(dir, p.screen)); err == nil {
 			screens[ref], feeds[ref] = string(b), feedOf(p, string(b))
+		}
+		if len(sent) > 0 && ref == "%1" {
+			fd := feeds[ref]
+			fd.Items = append(fd.Items, feed.Item{ID: "sent", Kind: feed.KindImages, At: p.a.StateSince, Text: "The invoices per month, and the new page", Images: sent})
+			feeds[ref] = fd
 		}
 		if !sessions[p.a.Host+p.a.SessionName] {
 			sessions[p.a.Host+p.a.SessionName] = true
@@ -164,7 +212,16 @@ func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.
 				cl.Screen(sc)
 				cl.Feed(m.Command.Pane, feeds[m.Command.Pane])
 			case m.Command != nil && m.Command.Kind == "log":
-				page, _ := json.Marshal(logOf(m.Command.Log, feeds[m.Command.Pane]))
+				ans := logOf(m.Command.Log, feeds[m.Command.Pane])
+				if q := m.Command.Log; q.Item != "" && q.Index < len(sent) {
+					p, err := sent[q.Index].Read(q.Small)
+					if err != nil {
+						cl.Ack(m.Command.ID, err.Error())
+						continue
+					}
+					ans = sessionlog.Answer{Image: &p}
+				}
+				page, _ := json.Marshal(ans)
 				cl.Log(m.Command.ID, page)
 			case m.Command != nil && (m.Command.Kind == "answer" || m.Command.Kind == "seen"):
 				cl.Ack(m.Command.ID, "")

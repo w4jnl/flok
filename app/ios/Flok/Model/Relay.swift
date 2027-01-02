@@ -104,6 +104,7 @@ final class Relay {
     private var generation = 0
     private var attempt = 0
     private var subscriptions: Set<Target> = []
+    @ObservationIgnored private let pictures = Pictures()
     private var reconnect: Task<Void, Never>?
 
     init(settings: Settings) {
@@ -428,6 +429,20 @@ final class Relay {
         return try await api.log(instance: t.instance, pane: t.pane, before: before, turn: turn, tag: tag, session: http)
     }
 
+    /// A picture an agent sent, from memory or from its machine.
+    func picture(_ k: PictureKey) async throws -> UIImage {
+        try await pictures.get(k) { [self] in
+            guard let api = RelayAPI(relayURL: settings.relayURL, token: settings.deviceToken) else { throw RelayError.notConfigured }
+            guard let data = try await api.picture(instance: k.target.instance, pane: k.target.pane, item: k.item, index: k.index, small: k.small, session: http) else {
+                throw PictureError.old
+            }
+            guard let image = UIImage(data: data) else { throw PictureError.unreadable }
+            return await image.byPreparingForDisplay() ?? image
+        }
+    }
+
+    func pictureHeld(_ k: PictureKey) -> UIImage? { pictures.held(k) }
+
     func markSeen(_ t: Target) async throws {
         try await post("/api/seen", SeenBody(instance: t.instance, pane: t.pane))
     }
@@ -472,6 +487,7 @@ final class Relay {
         suggestions = [:]
         menus = [:]
         feeds = [:]
+        pictures.clear()
         names = [:]
         heardAt = nil
         listed = false

@@ -184,6 +184,16 @@ LOG=$(GET "$LOGQ")
 expect "the phone's log is the prompt with its time and the answer in a line" '"tag":"[^"]+".*"prompts":\[."at":"2026-10-30T07:00:00Z","text":"run the tests please"\}\],"reply":"All green\."' "$LOG"
 expect "… which comes back as unchanged for its tag" '"same":true' "$(GET "$LOGQ&tag=$(json_field "$LOG" "['tag']")")"
 expect "… and one turn in full" '"detail":.*"text":"Ran Run the tests"' "$(GET "$LOGQ&turn=$(json_field "$LOG" "['page']['turns'][0]['cursor']")")"
+PNG=$(printf '\211PNG\r\n\032\n' | base64 | tr -d '\n')
+# a picture the agent sent: its name in the feed, the file itself only when it is asked for by that item
+printf %s "$PNG" | python3 -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > "$T/sent.png"
+sent_line() { printf '{"type":"user","uuid":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"s1","content":"sent"}]},"toolUseResult":{"caption":"The new page","attachments":[{"path":"%s","isImage":true}]}}\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2"; }
+sent_line p1 "$T/sent.png" >> "$T/ph1.jsonl"
+expect_soon "a picture the agent sent is in the feed by its name, without its path" '"items":\[."id":"p1","kind":"images",[^]]*"text":"The new page","images":\[."name":"sent.png".\]' cat "$T/tail.out"
+expect "… and comes from the agent's machine when the phone asks" '"image":."mime":"image/png","data":"'"$(printf %s "$PNG" | cut -c1-40)" "$(GET "$LOGQ&item=p1&size=small")"
+expect "a file no line says was sent is not handed out" 'the picture is gone' "$(GET "$LOGQ&item=$T/sent.png")"
+printf 'another picture' > "$T/sent.png"; touch -t 203801010000 "$T/sent.png"
+expect "… nor one that changed since" 'the picture is gone' "$(GET "$LOGQ&item=p1")"
 expect "a pane without an agent has no log" 'no agent in pane %999' "$(GET "/api/log?instance=e2e&pane=%25999")"
 expect "the relay logs nothing of it" '^0$' "$(grep -c "run the tests please\|All green" "$RELAY_LOG" || true)"
 expect "the feed carries no tool input" '^0$' "$(grep '"type":"feed"' "$T/tail.out" | grep -c '"npm test"' || true)"
@@ -197,7 +207,7 @@ expect "the log holds no typed text" '^0$' "$(grep -c '"y"' "$T/state/events.log
 # a long reply with newlines is pasted through a tmux buffer; a file is saved under the state
 # dir and typed as its path (what an image for Claude Code looks like); the relay tells the app
 # what the instance takes, and refuses what it does not
-expect "the relay lists what the instance takes" '"features":\["answer","screen","long-text","files","phone","enroll","form","feed","expect","log","menu"\]' "$(GET /api/instances)"
+expect "the relay lists what the instance takes" '"features":\["answer","screen","long-text","files","phone","enroll","form","feed","expect","log","menu","image"\]' "$(GET /api/instances)"
 expect "a text with Enter is not typed into a permission prompt" 'waits for a permission' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","text":"no, use staging","keys":["Enter"]}')"
 expect "an approval of an earlier prompt is refused" 'that prompt is gone' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","keys":["Enter"],"expect":{"state":"blocked","reason":"permission:Bash","since":"2026-01-01T00:00:00Z"}}')"
 expect "neither reached the pane" '^0$' "$(IN capture-pane -p -t "$AGENT" | grep -c staging || true)"
@@ -205,7 +215,6 @@ expect "neither reached the pane" '^0$' "$(IN capture-pane -p -t "$AGENT" | grep
 expect "a long reply with newlines is taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","force":true,"text":"first long line\nsecond long line","keys":["Enter"]}')"
 expect_soon "the pane shows both lines" '^first long line *$' IN capture-pane -p -J -t "$AGENT"
 expect "… the second as well" '^second long line *$' "$(IN capture-pane -p -J -t "$AGENT")"
-PNG=$(printf '\211PNG\r\n\032\n' | base64 | tr -d '\n')
 expect "two screenshots are taken" '"ok":true' "$(POST /api/answer '{"instance":"e2e","pane":"'"$AGENT"'","force":true,"text":"look","keys":["Enter"],"files":[{"name":"Screen Shot.png","data":"'"$PNG"'"},{"name":"second.png","data":"'"$PNG"'"}]}')"
 expect_soon "… saved under the state dir with safe names" '[0-9]{8}-[0-9]{6}-Screen_Shot\.png' ls "$T/state/attach"
 expect "… the second as well" '[0-9]{8}-[0-9]{6}-second\.png' "$(ls "$T/state/attach")"
@@ -266,6 +275,9 @@ expect "a pick there is checked by beta's serve" 'not sent: that list is gone or
 expect_soon -t 10 "beta's feed comes the same way, read by its serve" '"type":"feed","instance":"e2e","feed":."pane":"beta:'"$BPANE"'","reset":true,"items":\[."id":"rb1a","kind":"text",[^]]*"text":"On beta."' cat "$T/tail.out"
 { transcript_line user rb1u 6 '{"type":"text","text":"and on beta?"}'; transcript_line assistant rb1b 7 '{"type":"text","text":"There too."}'; } >> "$T/rb1.jsonl"
 expect "beta's log is read by the flok there" '"state":"blocked".*"turns":\[.*"text":"and on beta\?"\}\],"reply":"There too\."' "$(GET "/api/log?instance=e2e&pane=beta:$(printf %s "$BPANE" | sed 's/%/%25/')")"
+printf %s "$PNG" | python3 -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > "$T/beta-sent.png"
+sent_line rp1 "$T/beta-sent.png" >> "$T/rb1.jsonl"
+expect "… and a picture sent there" '"image":."mime":"image/png"' "$(GET "/api/log?instance=e2e&pane=beta:$(printf %s "$BPANE" | sed 's/%/%25/')&item=rp1")"
 kill "$TAIL_PID" 2>/dev/null || true
 
 # --- the relay goes away and comes back --------------------------------------------------------

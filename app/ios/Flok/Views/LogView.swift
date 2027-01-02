@@ -239,7 +239,7 @@ struct LogTurnView: View {
                         if detail.cut == true {
                             Text("A very long turn: its oldest tool lines are left out.").font(.caption).foregroundStyle(.secondary)
                         }
-                        ForEach(detail.items ?? []) { FeedRow(item: $0) }
+                        ForEach(detail.items ?? []) { FeedRow(item: $0, target: target) }
                     } else if let failure {
                         Text(failure).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 40)
                     } else {

@@ -1,8 +1,46 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Flok
 
 struct LogTests {
+    @Test func sentPicturesAreNamedAndFetchedOnce() async throws {
+        let item = try Wire.decoder.decode(FeedItem.self, from: Data(#"{"id":"p1","kind":"images","text":"The page","images":[{"name":"a.png"},{"name":"b.png"}]}"#.utf8))
+        #expect(item.kind == FeedItem.Kind.images && item.images?.map(\.name) == ["a.png", "b.png"])
+        let a = try Wire.decoder.decode(LogAnswer.self, from: Data(#"{"image":{"mime":"image/png","data":"AQID"}}"#.utf8))
+        #expect(a.image?.data == Data([1, 2, 3]))
+
+        let t = Target(instance: "home", pane: "%1")
+        let pictures = await Pictures(most: 3, atOnce: 1)
+        let count = Count()
+        func get(_ i: Int, small: Bool = true) async throws {
+            _ = try await pictures.get(PictureKey(target: t, item: "p1", index: i, small: small)) { await count.up(); try await Task.sleep(for: .milliseconds(5)); await count.down(); return UIImage() }
+        }
+        async let one: Void = get(0)
+        async let same: Void = get(0)
+        async let other: Void = get(1)
+        _ = try await (one, same, other)
+        let (total, most) = await (count.total, count.most)
+        #expect(total == 2 && most == 1, "one at a time, the same one once")
+        try await get(0)
+        try await get(2)
+        try await get(3) // the one looked at longest ago goes
+        #expect(await pictures.held(PictureKey(target: t, item: "p1", index: 1, small: true)) == nil)
+        #expect(await pictures.held(PictureKey(target: t, item: "p1", index: 0, small: true)) != nil)
+        await #expect(throws: PictureError.self) {
+            _ = try await pictures.get(PictureKey(target: t, item: "p1", index: 9, small: true)) { throw PictureError.old }
+        }
+        try await get(9) // a failure is not kept
+        await pictures.clear()
+        #expect(await pictures.held(PictureKey(target: t, item: "p1", index: 9, small: true)) == nil)
+    }
+
+    private actor Count {
+        var total = 0, now = 0, most = 0
+        func up() { total += 1; now += 1; most = max(most, now) }
+        func down() { now -= 1 }
+    }
+
     private func answer(_ cursors: [Int], more: Bool = false, tag: String = "t", state: String = "working", last: String = "open") throws -> LogAnswer {
         let turns = cursors.map { c in
             #"{"cursor":"s@\#(c)","prompts":[{"at":"2027-01-01T09:00:00.5Z","text":"p\#(c)"}],"state":"\#(c == cursors.last ? last : "done")","ended":"2027-01-01T09:06:10Z","tools":12}"#

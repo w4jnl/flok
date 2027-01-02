@@ -73,6 +73,8 @@ type Source interface {
 	Turns(ctx context.Context, session, before string, n int) (Page, error)
 	// Turn returns one turn in full.
 	Turn(ctx context.Context, session, cursor string) (Detail, error)
+	// Item returns one item by its id, ErrGone when the session has none.
+	Item(ctx context.Context, session, id string) (Item, error)
 }
 
 // sources by agent id (agent.Adapter.ID). A new agent's log is a parser for its lines, or a
@@ -215,6 +217,48 @@ func (l lineFile) Turn(ctx context.Context, path, cursor string) (Detail, error)
 	}
 	d.Turn = b.turns[0].done()
 	return d, nil
+}
+
+// Item looks near the end first, where what is on a phone mostly is. Only a line with the id in
+// it is parsed.
+func (l lineFile) Item(ctx context.Context, path, id string) (Item, error) {
+	if id == "" {
+		return Item{}, ErrGone
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Item{}, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return Item{}, err
+	}
+	with := lineFile{parse: func(line []byte) (Item, Mark, bool) {
+		if !bytes.Contains(line, []byte(id)) {
+			return Item{}, MarkNone, false
+		}
+		return l.parse(line)
+	}}
+	end := st.Size()
+	for _, start := range []int64{max(0, end-turnWindow), 0} {
+		var found *Item
+		if err := with.scan(ctx, f, start, end, func(_ int64, it Item, _ Mark, ok bool) bool {
+			if ok && it.ID == id {
+				found = &it
+			}
+			return found == nil
+		}); err != nil {
+			return Item{}, err
+		}
+		if found != nil {
+			return *found, nil
+		}
+		if end = start; end == 0 {
+			break
+		}
+	}
+	return Item{}, ErrGone
 }
 
 // trim keeps a turn's prompt and its newest items, the oldest tool lines going first.

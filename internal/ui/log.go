@@ -881,6 +881,15 @@ func (m LogModel) layOutDetail() []string {
 					lead = blank
 				}
 			}
+		case feed.KindImages:
+			names := make([]string, len(it.Images))
+			for i, img := range it.Images {
+				names[i] = Plain(img.Name)
+			}
+			for _, l := range wrapWords("▣ "+strings.Join(names, ", ")+": "+Plain(it.Text), w, 2) {
+				out = append(out, lead+comment.Render(l))
+				lead = blank
+			}
 		case feed.KindText:
 			for _, l := range m.markdown(Plain(it.Text), w) {
 				out = append(out, lead+l)

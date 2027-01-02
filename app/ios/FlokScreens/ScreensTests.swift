@@ -183,6 +183,31 @@ final class ScreensTests: XCTestCase {
         shot("reply-menu")
     }
 
+    /// Pictures an agent sent: the previews in the feed, one on the full screen, zoomed, the next.
+    func testPictures() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-relayURL", try XCTUnwrap(env["FLOK_RELAY"]), "-deviceToken", try XCTUnwrap(env["FLOK_DEVICE_TOKEN"]), "-open", "office:%1"]
+        app.launch()
+        let first = app.buttons["Picture invoices-per-month.png"]
+        XCTAssertTrue(first.waitForExistence(timeout: 20), "no preview")
+        XCTAssertTrue(app.buttons["Picture invoice-page.png"].waitForExistence(timeout: 10), "no second preview")
+        sleep(1)
+        shot("pictures-feed")
+        first.tap()
+        XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10), "the large one never came")
+        sleep(1)
+        shot("pictures-full")
+        app.swipeLeft()
+        XCTAssertTrue(app.navigationBars["invoice-page.png"].waitForExistence(timeout: 5), "no swipe to the next")
+        sleep(2)
+        shot("pictures-next")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        sleep(1)
+        shot("pictures-zoomed")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 3))
+    }
+
     private func shot(_ name: String) {
         let png = XCUIScreen.main.screenshot().pngRepresentation
         try? png.write(to: URL(fileURLWithPath: shots).appendingPathComponent(name + ".png"))
