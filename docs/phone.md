@@ -108,7 +108,7 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   sideways instead, and the choice is kept). It follows the bottom while you are there; scroll
   up to read and it holds still as the screen changes under it, until you scroll back down or
   tap the arrow in the corner (iOS 18 and later; before it the screen keeps to the bottom).
-  An agent that waits for a permission opens on its screen, with the whole command and **Approve**
+  An agent that waits for a permission opens on its screen, with the whole command and its choices, or **Approve**
   and **Deny** above it; what you send answers the prompt you saw, and when that one is gone
   the Mac refuses it. Words sent to such an agent are asked about first, since the Enter after
   them would approve. What could not be sent stays in the field with the reason, one draft per
@@ -117,7 +117,10 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   corner, there while you write, opens the text on the whole screen, where Return is a new line. While the agent works and
   nothing is written, the send button is a pulsing **Stop** (Esc, asked about first). **Keys** opens a row
   of raw keys (`1 2 3 y n ↵ esc ↑ ↓`; Ctrl-C is in the ⋯ menu); it opens by itself when the agent waits
-  on something the app has no buttons for, such as a menu of its own. When Claude Code suggests what
+  on something the app has no buttons for. A list the agent draws to pick from (a
+  permission's choices, a plan to approve, `/model`, a folder to trust) comes as buttons with its own
+  words; the Mac moves the marker to the one you tap and presses Enter only when the screen still
+  shows that list. With an older flok a permission has Approve and Deny. When Claude Code suggests what
   to say next (the dim words in its empty prompt), they stand on a button over the field: a tap
   writes them there, to change or to send. When Claude Code asks with its question form (tabs, numbered
   options, checkboxes), a banner over the screen names the questions and **Answer** opens the

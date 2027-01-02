@@ -29,6 +29,7 @@ type Answer struct {
 	Files []File      `json:"files,omitempty"` // saved on the agent's machine, their paths typed after the text, in order
 	File  *File       `json:"file,omitempty"`  // one file, as the first app build sent it; Normalize folds it into Files
 	Form  *FormAnswer `json:"form,omitempty"`  // fills the question form the agent shows (agent.Form), on its own: no text, keys or files with it
+	Pick  *Pick       `json:"pick,omitempty"`  // takes a line of the menu the agent shows (Menu), on its own
 
 	Expect *Expect `json:"expect,omitempty"` // what the sender saw; refused when the agent moved on (Check)
 	Force  bool    `json:"force,omitempty"`  // type a text into a permission prompt all the same: the user was asked
@@ -111,7 +112,7 @@ var keyByLower = func() map[string]string {
 
 // Empty reports an answer that types nothing.
 func (a Answer) Empty() bool {
-	return a.Text == "" && len(a.Keys) == 0 && len(a.Files) == 0 && a.File == nil && a.Form == nil
+	return a.Text == "" && len(a.Keys) == 0 && len(a.Files) == 0 && a.File == nil && a.Form == nil && a.Pick == nil
 }
 
 // Long reports a text that is pasted rather than typed: over MaxText runes, or more than one
@@ -125,6 +126,15 @@ func Long(text string) bool {
 func Normalize(a Answer) (Answer, error) {
 	if a.Empty() {
 		return a, errors.New("nothing to type")
+	}
+	if a.Pick != nil {
+		if a.Text != "" || len(a.Keys) > 0 || len(a.Files) > 0 || a.File != nil || a.Form != nil {
+			return a, errors.New("a pick carries nothing else: no text, keys, files or form")
+		}
+		if err := a.Pick.check(); err != nil {
+			return a, err
+		}
+		return Answer{Pane: a.Pane, Pick: a.Pick, Expect: a.Expect, Force: a.Force}, nil
 	}
 	if a.Form != nil {
 		if a.Text != "" || len(a.Keys) > 0 || len(a.Files) > 0 || a.File != nil {
@@ -409,6 +419,9 @@ func Describe(a Answer) string {
 			s += fmt.Sprintf(", %d typed", other)
 		}
 		parts = append(parts, s)
+	}
+	if a.Pick != nil {
+		parts = append(parts, fmt.Sprintf("option %d of %d", a.Pick.Option+1, len(a.Pick.Labels)))
 	}
 	return strings.Join(parts, " + ")
 }

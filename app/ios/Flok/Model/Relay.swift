@@ -74,6 +74,8 @@ final class Relay {
     private(set) var screens: [Target: String] = [:]
     /// What an agent proposes to say next, with its screen.
     private(set) var suggestions: [Target: String] = [:]
+    /// The list an agent's screen shows, to pick from.
+    private(set) var menus: [Target: AgentMenu] = [:]
     /// Each watched agent's feed: nil until the instance said anything about it.
     private(set) var feeds: [Target: FeedState] = [:]
     /// What the user is writing, per agent.
@@ -309,6 +311,7 @@ final class Relay {
             let t = Target(instance: name, pane: sc.pane)
             screens[t] = sc.text
             if suggestions[t] != sc.suggest { suggestions[t] = sc.suggest }
+            if menus[t] != sc.menu { menus[t] = sc.menu }
         case "feed":
             guard let fd = f.feed, let name = f.instance else { return }
             let t = Target(instance: name, pane: fd.pane)
@@ -374,6 +377,7 @@ final class Relay {
         subscriptions.remove(t)
         screens[t] = nil
         suggestions[t] = nil
+        menus[t] = nil
         feeds[t] = nil
         if state == .connected { send(SubscribeFrame(instance: t.instance, pane: t.pane, on: false)) }
     }
@@ -394,9 +398,9 @@ final class Relay {
     /// instance refuses the answer when the agent moved on. The relay waits for the instance to
     /// confirm, so a thrown error means it did not happen (SendFailure tells the exception).
     func answer(_ t: Target, text: String? = nil, keys: [String]? = nil, files: [AttachedFile] = [], form: FormAnswerBody? = nil,
-                expect: AnswerExpect?, force: Bool = false) async throws {
+                pick: MenuPick? = nil, expect: AnswerExpect?, force: Bool = false) async throws {
         guard let api = RelayAPI(relayURL: settings.relayURL, token: settings.deviceToken) else { throw RelayError.notConfigured }
-        try await api.answer(AnswerBody(instance: t.instance, pane: t.pane, text: text, keys: keys, files: files, form: form, expect: expect, force: force), session: http)
+        try await api.answer(AnswerBody(instance: t.instance, pane: t.pane, text: text, keys: keys, files: files, form: form, pick: pick, expect: expect, force: force), session: http)
     }
 
     /// Sends an agent's draft, Enter after it; the draft goes only when it arrived, and keeps the
@@ -466,6 +470,7 @@ final class Relay {
         events = []
         screens = [:]
         suggestions = [:]
+        menus = [:]
         feeds = [:]
         names = [:]
         heardAt = nil

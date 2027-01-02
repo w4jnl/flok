@@ -117,6 +117,16 @@ what did not happen and that the user should finish it on the screen, and the sc
 the form as far as it got. Every question needs an answer. An instance whose `features` lack
 `form` is refused with a message naming the update; such an agent is answered with keys.
 
+A **pick** takes a line of the list an agent shows on its screen: a permission with its choices, a
+plan to approve, `/model`. The screen frame carries it as `menu`: `{"title","text"?,"options":
+[{"label","detail"?,"current"?:bool}],"cursor"}`, `cursor` the highlighted line. Answer with
+`{"instance","pane","pick":{"title","labels":[every option's label, in order],"option":index},
+"expect"?}`, without `text`, `keys`, `files` or `form`. The instance moves the marker there, reads
+the screen again and presses Enter only when it still shows that list with the marker on that
+line; else `not sent: that list is gone or changed, look at the agent again`. A 200 means the list
+went away. Only an instance with `menu` among its `features` takes a pick. A question form is not a
+menu: it comes as `form`.
+
 ## The live stream (`/api/ws`)
 
 Text frames, one JSON object each. The relay agrees to permessage-deflate (RFC 7692) when the
@@ -129,7 +139,7 @@ Relay → app:
 {"type":"instances","instances":[Instance…],"tenant_info":{"id","name"}}   on connect: every instance of this phone's tenant, and the tenant (sent again when it is renamed)
 {"type":"instance","instance":"home","inst":Instance} one changed: online/offline, a new snapshot
 {"type":"event","instance":"home","event":{"pane","host"?,"agent","kind","reason"?,"question"?,"since"?,"at"}}
-{"type":"screen","instance":"home","screen":{"pane","text","suggest"?}}   while subscribed, when it changed; `suggest` is what the agent proposes to say next (Claude Code's dim words in its empty prompt), plain text to offer as a reply
+{"type":"screen","instance":"home","screen":{"pane","text","suggest"?,"menu"?}}   while subscribed, when it changed; `menu` is a list to pick from (below), `suggest` is what the agent proposes to say next (Claude Code's dim words in its empty prompt), plain text to offer as a reply
 {"type":"feed","instance":"home","feed":{"pane","reset"?,"note"?,"items"?:[Item…]}}   while subscribed: the agent's feed (below)
 {"type":"ack","id","instance","error"?,"unconfirmed"?}   the outcome of an answer / seen sent on the socket
 ```
@@ -174,7 +184,7 @@ listed from then on, offline without a `snap` until it links (again).
 `features` is what the instance's link can do: `answer`, `screen`, `long-text` (an answer's
 text may be long and multi-line), `files` (an answer may carry files), `form` (a question
 form may be answered as choices), `expect` (an answer's `expect` is checked), `feed` (a subscription brings the agent's feed besides its
-screen), `log` (answers `GET /api/log`; a relay that does not know the call leaves it out); absent for an older flok, which takes a one-line text of at most 200 characters and
+screen), `menu` (sends the list on a screen and takes a pick), `log` (answers `GET /api/log`; a relay that does not know the call leaves it out); absent for an older flok, which takes a one-line text of at most 200 characters and
 no files.
 
 `LogAnswer` is the log of a session: what was asked and when, with the answer in a line. The

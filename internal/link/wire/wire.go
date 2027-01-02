@@ -191,9 +191,15 @@ type Event struct {
 
 // Screen is a pane's visible text, streamed while someone subscribed to it.
 type Screen struct {
-	Pane    string `json:"pane"`
-	Text    string `json:"text"`
-	Suggest string `json:"suggest,omitempty"` // what the agent proposes to say next, dim in its empty prompt (poller.Shown)
+	Pane    string       `json:"pane"`
+	Text    string       `json:"text"`
+	Suggest string       `json:"suggest,omitempty"` // what the agent proposes to say next, dim in its empty prompt (poller.Shown)
+	Menu    *answer.Menu `json:"menu,omitempty"`    // the list it shows, to pick from (answer.Pick); read from Text
+}
+
+// Same says whether s shows what o does; the menu follows from the text.
+func (s Screen) Same(o Screen) bool {
+	return s.Pane == o.Pane && s.Text == o.Text && s.Suggest == o.Suggest
 }
 
 // LogQuery is what the app asks of an agent's session log: a page of turns, the one before a
@@ -233,13 +239,14 @@ const (
 	FeaturePhone    = "phone"     // sends phone frames (flok phone pair | list | forget) and takes the replies
 	FeatureEnroll   = "enroll"    // sends enroll and tenant frames (flok link approve | list | forget, flok tenant) and takes the replies
 	FeatureForm     = "form"      // an answer may fill a question form (answer.Answer.Form): the instance types the choices into the agent's form
+	FeatureMenu     = "menu"      // sends the list an agent shows with its screen, and an answer may pick a line of it (answer.Answer.Pick)
 	FeatureExpect   = "expect"    // checks an answer's expect and refuses it when the agent moved on
 	FeatureFeed     = "feed"      // streams a subscribed pane's feed (feed frames) besides its screen
 	FeatureLog      = "log"       // answers questions about an agent's session log (log frames)
 )
 
 // InstanceFeatures is what this flok's link advertises.
-var InstanceFeatures = []string{FeatureAnswer, FeatureScreen, FeatureLongText, FeatureFiles, FeaturePhone, FeatureEnroll, FeatureForm, FeatureFeed, FeatureExpect, FeatureLog}
+var InstanceFeatures = []string{FeatureAnswer, FeatureScreen, FeatureLongText, FeatureFiles, FeaturePhone, FeatureEnroll, FeatureForm, FeatureFeed, FeatureExpect, FeatureLog, FeatureMenu}
 
 // MaxFrame bounds one frame from an instance (a snapshot of a busy site is a few hundred KB).
 const MaxFrame = 8 << 20

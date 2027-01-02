@@ -117,7 +117,7 @@ func (s *Server) waitFor(f wire.Frame) time.Duration {
 		return max(wait, logWait)
 	}
 	a := f.Answer
-	if a == nil || a.Form == nil && len(a.Files) == 0 {
+	if a == nil || a.Form == nil && a.Pick == nil && len(a.Files) == 0 {
 		return wait
 	}
 	size := 0
@@ -208,6 +208,7 @@ type answerReq struct {
 	Files    []answer.File      `json:"files,omitempty"`
 	File     *answer.File       `json:"file,omitempty"`   // one file, as the first app build sent it
 	Form     *answer.FormAnswer `json:"form,omitempty"`   // the agent's question form, answered
+	Pick     *answer.Pick       `json:"pick,omitempty"`   // a line of the list the agent shows
 	Expect   *answer.Expect     `json:"expect,omitempty"` // what the phone saw: the instance refuses the answer when the agent moved on
 	Force    bool               `json:"force,omitempty"`  // a text into a permission prompt, meant
 }
@@ -218,7 +219,7 @@ func (s *Server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "instance, pane and text, keys or a file are needed"})
 		return
 	}
-	a, err := answer.Normalize(answer.Answer{Pane: req.Pane, Text: req.Text, Keys: req.Keys, Files: req.Files, File: req.File, Form: req.Form, Expect: req.Expect, Force: req.Force})
+	a, err := answer.Normalize(answer.Answer{Pane: req.Pane, Text: req.Text, Keys: req.Keys, Files: req.Files, File: req.File, Form: req.Form, Pick: req.Pick, Expect: req.Expect, Force: req.Force})
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return

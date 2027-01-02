@@ -99,9 +99,9 @@ struct PermissionPrompt: Equatable, Sendable {
 enum KeysChooser {
     /// The user's Keys button, else only while the agent waits on something without such
     /// buttons, or flok cannot tell what it does.
-    static func pick(choice: Bool?, agent a: Agent?, takesForms: Bool) -> Bool {
+    static func pick(choice: Bool?, agent a: Agent?, takesForms: Bool, menu: Bool = false) -> Bool {
         if let choice { return choice }
-        guard let a else { return false }
+        guard let a, !menu else { return false } // its lines are buttons
         switch a.state {
         case .blocked: return !a.asksPermission && !(a.asksForm && takesForms)
         case .unknown: return true

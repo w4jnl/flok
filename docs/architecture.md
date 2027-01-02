@@ -252,7 +252,8 @@ ui.Model renders it            ui persists NewlySeen via Store.MarkSeen
   ones by serve on a `capture` frame → `screen` frames, resent after a host reconnects; always
   `poller.CaptureShown`, rows as the terminal shows them, never the rules' `-J` capture, which
   glues a row onto one whose wrapped flag stuck after an in-place repaint; taken with its styles,
-  which `readShown` removes after reading Claude Code's dim suggestion by them, `Screen.Suggest`), logs
+  which `readShown` removes after reading Claude Code's dim suggestion by them, `Screen.Suggest`; `answer.ParseMenu` reads a list from the text,
+  `Screen.Menu`, and `answer.Choose` picks from it, by its words and with a look before Enter), logs
   every command to `events.log` and puts the link's state in the footer (after 30 s down),
   `snapshot.json` (`link`) and at the right end of the brand line (`ui/brand.go` `linkMark`).
   `flok link on|off|toggle` (`cli/link.go`, `prefix U`, flok-bar's "Relay link" row via

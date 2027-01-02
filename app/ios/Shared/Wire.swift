@@ -88,6 +88,8 @@ struct InstanceState: Decodable, Sendable, Identifiable {
     var takesFiles: Bool { features?.contains(Feature.files) ?? false }
     /// Whether a question form may be answered as choices there (else with keys on the screen).
     var takesForms: Bool { features?.contains(Feature.form) ?? false }
+    /// Whether a line of a list on an agent's screen may be picked there.
+    var takesPicks: Bool { features?.contains(Feature.menu) ?? false }
     /// Whether a subscription brings an agent's feed besides its screen.
     var sendsFeed: Bool { features?.contains(Feature.feed) ?? false }
     /// Whether it answers questions about an agent's session log.
@@ -99,6 +101,7 @@ struct InstanceState: Decodable, Sendable, Identifiable {
         static let form = "form"
         static let feed = "feed"
         static let log = "log"
+        static let menu = "menu"
     }
 }
 
@@ -243,6 +246,31 @@ struct Screen: Decodable, Sendable {
     var pane: String
     var text: String
     var suggest: String? // what the agent proposes to say next (Claude Code's dim words); an older flok or relay sends none
+    var menu: AgentMenu? // the list it shows, to pick a line of
+}
+
+/// A list an agent draws on its screen to pick a line from: a permission's choices, a plan to
+/// approve, /model. The instance reads it from the screen and takes a MenuPick for it.
+struct AgentMenu: Decodable, Sendable, Hashable {
+    struct Option: Decodable, Sendable, Hashable {
+        var label: String
+        var detail: String?
+        var current: Bool?
+    }
+    var title: String
+    var text: String?
+    var options: [Option]
+    var cursor: Int
+
+    func pick(_ i: Int) -> MenuPick { MenuPick(title: title, labels: options.map(\.label), option: i) }
+}
+
+/// One line of a menu, with the menu it was seen in: the instance presses nothing when another
+/// one is on the screen by then.
+struct MenuPick: Encodable, Sendable, Equatable {
+    var title: String
+    var labels: [String]
+    var option: Int
 }
 
 /// One entry of an agent's feed: what the user typed (`prompt`), what the agent wrote (`text`,
@@ -298,19 +326,22 @@ struct AnswerBody: Encodable, Sendable {
     var files: [AttachedFile]?
     /// The agent's question form answered; on its own, without text, keys or files.
     var form: FormAnswerBody?
+    /// A line of the list on the agent's screen; on its own as well.
+    var pick: MenuPick?
     /// What the user saw when they answered; the instance refuses it when the agent moved on.
     var expect: AnswerExpect?
     /// A text and Enter into a permission prompt, meant: Enter takes the highlighted choice.
     var force: Bool?
 
     init(instance: String, pane: String, text: String? = nil, keys: [String]? = nil, files: [AttachedFile] = [], form: FormAnswerBody? = nil,
-         expect: AnswerExpect? = nil, force: Bool = false) {
+         pick: MenuPick? = nil, expect: AnswerExpect? = nil, force: Bool = false) {
         self.instance = instance
         self.pane = pane
         self.text = text?.isEmpty == false ? text : nil
         self.keys = keys?.isEmpty == false ? keys : nil
         self.files = files.isEmpty ? nil : files
         self.form = form
+        self.pick = pick
         self.expect = expect
         self.force = force ? true : nil
     }

@@ -433,6 +433,8 @@ func (m Model) hostFeatureNotice(host string, a answer.Answer) string {
 		return who + " cannot take files: it needs an upgrade (flok host install " + host + ")"
 	case a.Form != nil && !v.hello.Has(proto.FeatureForm):
 		return who + " cannot fill a question form: it needs an upgrade (flok host install " + host + ")"
+	case a.Pick != nil && !v.hello.Has(proto.FeatureMenu):
+		return who + " cannot pick from a list: it needs an upgrade (flok host install " + host + ")"
 	case answer.Long(a.Text) && !v.hello.Has(proto.FeatureLongText):
 		return fmt.Sprintf("%s takes at most %d characters on one line: longer text needs an upgrade (flok host install %s)", who, answer.MaxText, host)
 	}
@@ -499,7 +501,7 @@ func (m Model) captureSubs() tea.Cmd {
 		var out []wire.Screen
 		for _, j := range jobs {
 			for pane, s := range poller.CaptureShown(j.c, j.panes) {
-				out = append(out, wire.Screen{Pane: agent.PaneRef{Host: j.host, ID: pane}.String(), Text: s.Text, Suggest: s.Suggest})
+				out = append(out, wire.Screen{Pane: agent.PaneRef{Host: j.host, ID: pane}.String(), Text: s.Text, Suggest: s.Suggest, Menu: answer.ParseMenu(s.Text)})
 			}
 		}
 		return linkScreensMsg{out}

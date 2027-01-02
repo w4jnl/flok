@@ -531,6 +531,8 @@ func (s *Server) tooOldFor(t *tenant, instance string, a answer.Answer) string {
 		return who + " cannot take files: update flok there"
 	case a.Form != nil && !hasFeature(features, wire.FeatureForm):
 		return who + " cannot fill a question form: update flok there, or answer with keys"
+	case a.Pick != nil && !hasFeature(features, wire.FeatureMenu):
+		return who + " cannot pick from a list: update flok there, or answer with keys"
 	case answer.Long(a.Text) && !hasFeature(features, wire.FeatureLongText):
 		return fmt.Sprintf("%s takes at most %d characters on one line: update flok there for longer text", who, answer.MaxText)
 	}

@@ -44,11 +44,15 @@ struct ConnectionStripView: View {
 /// prompt appears: one that takes another's place under a finger must not get its tap.
 struct PermissionBanner: View {
     let prompt: PermissionPrompt
+    /// The choices as the agent shows them; nil until its screen is here, or with an older flok:
+    /// Approve and Deny then.
+    let menu: AgentMenu?
     /// The agent can be reached: its instance and its host are connected.
     let reachable: Bool
     let compact: Bool
     /// Sends the keys for this very prompt; true when they were typed.
     let answer: @MainActor (_ keys: [String]) async -> Bool
+    let pick: @MainActor (MenuPick) async -> Bool
     @Environment(\.dynamicTypeSize) private var type
     @State private var settled = false
     @State private var sending = false
@@ -84,6 +88,12 @@ struct PermissionBanner: View {
             }
             if answered {
                 Label("Answered", systemImage: "checkmark").font(.footnote).foregroundStyle(.secondary).frame(minHeight: SpringyButton.target)
+            } else if let menu {
+                MenuLines(menu: menu, first: true, enabled: reachable && settled, compact: compact) { p in
+                    let ok = await pick(p)
+                    if ok { Task { await rest() } }
+                    return ok
+                }
             } else {
                 HStack(spacing: 10) {
                     button("Deny", "xmark", .danger, PermissionPrompt.deny)
@@ -99,15 +109,20 @@ struct PermissionBanner: View {
         }
     }
 
+    /// Answered: the buttons rest, and come back when the prompt is still up after a while.
+    private func rest() async {
+        answered = true
+        try? await Task.sleep(for: .seconds(6))
+        answered = false
+    }
+
     private func button(_ title: String, _ symbol: String, _ look: SpringyButton.Look, _ keys: [String]) -> some View {
         BounceButton(look: look, firm: true) {
             sending = true
             Task {
-                answered = await answer(keys)
+                let ok = await answer(keys)
                 sending = false
-                guard answered else { return }
-                try? await Task.sleep(for: .seconds(6)) // the prompt is still up: let the user try again
-                answered = false
+                if ok { await rest() }
             }
         } label: {
             Group {
@@ -117,6 +132,96 @@ struct PermissionBanner: View {
         }
         .disabled(!reachable || !settled || sending)
         .accessibilityHint(prompt.detail.map { "\(prompt.title): \($0)" } ?? prompt.title)
+    }
+}
+
+/// A list on the agent's screen that is no permission: a plan, /model, a folder to trust.
+struct MenuBanner: View {
+    let menu: AgentMenu
+    let reachable: Bool
+    let compact: Bool
+    let pick: @MainActor (MenuPick) async -> Bool
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(menu.title).font(.subheadline.weight(.semibold))
+                    if let text = menu.text, !compact { Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(4) }
+                }
+                Spacer(minLength: 8)
+                BounceButton { close() } label: { Image(systemName: "xmark").font(.footnote.weight(.semibold)) }
+                    .disabled(!reachable)
+                    .accessibilityLabel("Close the list")
+            }
+            MenuLines(menu: menu, first: false, enabled: reachable, compact: compact, pick: pick)
+        }
+        .padding(.horizontal, 14).padding(.vertical, compact ? 6 : 10)
+        .background(Color.accentColor.opacity(0.06))
+    }
+}
+
+/// The lines of a list, a button each. They wait half a second after another list appears, so a
+/// tap meant for the last one does not land on it, and stand still while one is being picked.
+struct MenuLines: View {
+    let menu: AgentMenu
+    /// The first line is the one to stand out: Yes, of a permission.
+    let first: Bool
+    let enabled: Bool
+    let compact: Bool
+    let pick: @MainActor (MenuPick) async -> Bool
+    @State private var settled = false
+    @State private var picking: Int?
+
+    private var key: [String] { [menu.title] + menu.options.map(\.label) }
+
+    var body: some View {
+        Group {
+            if menu.options.count > (compact ? 2 : 6) {
+                ScrollView { lines }.frame(height: compact ? 108 : 300).scrollIndicatorsFlash(onAppear: true)
+            } else {
+                lines
+            }
+        }
+        .task(id: key) {
+            settled = false
+            picking = nil
+            try? await Task.sleep(for: .milliseconds(500))
+            settled = true
+        }
+    }
+
+    private var lines: some View {
+        VStack(spacing: 6) {
+            ForEach(Array(menu.options.enumerated()), id: \.offset) { i, o in
+                BounceButton(look: look(i, o), firm: true) {
+                    picking = i
+                    let p = menu.pick(i)
+                    Task {
+                        _ = await pick(p)
+                        picking = nil
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(o.label).fontWeight(.semibold)
+                            if let d = o.detail { Text(d).font(.caption).opacity(0.8) }
+                        }
+                        .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        if picking == i { ProgressView() } else if o.current == true { Image(systemName: "checkmark").accessibilityLabel("current") }
+                    }
+                    .font(.subheadline)
+                }
+                .disabled(!enabled || !settled || picking != nil)
+            }
+        }
+    }
+
+    private func look(_ i: Int, _ o: AgentMenu.Option) -> SpringyButton.Look {
+        if o.label == "No" || o.label.hasPrefix("No,") { return .danger }
+        return first && i == 0 ? .prominent : .tinted
     }
 }
 

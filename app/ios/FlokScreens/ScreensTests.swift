@@ -173,7 +173,14 @@ final class ScreensTests: XCTestCase {
         shot("reply-suggestion-taken")
         open("home:%3")
         XCTAssertFalse(app.buttons["Key Enter"].exists, "a permission has its own buttons")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Yes, and don'")).firstMatch.exists, "the choices are not there")
+        XCTAssertFalse(app.buttons["Approve"].exists, "two sets of answers")
         shot("reply-permission")
+        app.buttons["No"].tap()
+        XCTAssertTrue(app.staticTexts["Answered"].waitForExistence(timeout: 3), "the pick did not go out")
+        open("office:%4")
+        XCTAssertTrue(app.buttons["Close the list"].exists, "no list")
+        shot("reply-menu")
     }
 
     private func shot(_ name: String) {

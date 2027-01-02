@@ -231,6 +231,20 @@ struct PresenceTests {
         #expect(old.suggest == nil && new.suggest == "yes")
     }
 
+    @Test func aMenuIsPickedByItsWords() throws {
+        let json = #"{"pane":"%1","text":"x","menu":{"title":"Do you want to proceed?","options":[{"label":"Yes"},{"label":"No","detail":"d","current":true}],"cursor":0}}"#
+        let menu = try #require(try Wire.decoder.decode(Screen.self, from: Data(json.utf8)).menu)
+        #expect(menu.options[1].detail == "d" && menu.options[1].current == true)
+        let body = AnswerBody(instance: "home", pane: "%1", pick: menu.pick(1), expect: nil)
+        let sent = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any])
+        let pick = try #require(sent["pick"] as? [String: Any])
+        #expect(pick["title"] as? String == "Do you want to proceed?" && pick["labels"] as? [String] == ["Yes", "No"] && pick["option"] as? Int == 1)
+        #expect(sent["text"] == nil && sent["keys"] == nil)
+        let plan = Made.agent(#","reason":"plan""#, state: "blocked")
+        #expect(!KeysChooser.pick(choice: nil, agent: plan, takesForms: true, menu: true), "its lines are buttons")
+        #expect(!Made.instance([]).takesPicks && Made.instance([], features: ["menu"]).takesPicks)
+    }
+
     @Test func theLogOpensOnlyWhereThereIsOne() {
         func pick(log: Bool, _ visit: AgentPane?, _ kept: AgentPane?) -> AgentPane {
             PaneChooser.pick(hasFeed: true, hasLog: log, thisVisit: visit, askedAtOpen: false, remembered: kept, openOnScreen: false)

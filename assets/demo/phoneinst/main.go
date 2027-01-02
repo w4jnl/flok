@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/w4jnl/flok/internal/agent"
+	"github.com/w4jnl/flok/internal/answer"
 	"github.com/w4jnl/flok/internal/feed"
 	"github.com/w4jnl/flok/internal/link"
 	"github.com/w4jnl/flok/internal/link/wire"
@@ -154,6 +155,12 @@ func run(url, token, dir, name, hostname string, panes []pane, hosts []snapshot.
 				if name == "home" && sc.Pane == "%7" {
 					sc.Suggest = "yes, commit it and open a PR"
 				}
+				if name == "office" && sc.Pane == "%4" {
+					if b, err := os.ReadFile(filepath.Join(dir, "model.txt")); err == nil {
+						sc.Text = string(b)
+					}
+				}
+				sc.Menu = answer.ParseMenu(sc.Text)
 				cl.Screen(sc)
 				cl.Feed(m.Command.Pane, feeds[m.Command.Pane])
 			case m.Command != nil && m.Command.Kind == "log":
