@@ -140,6 +140,18 @@ final class ScreensTests: XCTestCase {
         sleep(1)
         shot("reply-landscape")
         XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        field.tap()
+        XCTAssertTrue(app.buttons["Hide the keyboard"].waitForExistence(timeout: 3))
+        app.buttons["paperplane.fill"].tap() // by its picture: the keyboard has a Send of its own
+        XCTAssertTrue(app.buttons["Hide the keyboard"].waitForNonExistence(timeout: 3), "the keyboard stays after sending")
+        field.tap()
+        field.typeText("once more")
+        XCTAssertTrue(app.buttons["Hide the keyboard"].exists)
+        field.typeText("\n")
+        XCTAssertTrue(app.buttons["Hide the keyboard"].waitForNonExistence(timeout: 3), "the keyboard stays after Return")
+        sleep(1)
+        shot("reply-sent")
         open("home:%5")
         for i in 1...4 { // the pulse, at different moments
             shot("reply-pulse\(i)")
