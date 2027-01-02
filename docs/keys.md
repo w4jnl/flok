@@ -69,7 +69,8 @@ cursor: a popup over the work pane (a window of its own before tmux 3.2), with t
 beside it. Each row is a prompt with its time and, under it, the first line of the agent's answer;
 at the right how long it took and how many tools it ran. `✓` is an answer, `✕` a turn you
 interrupted, `↳` what the agent said later, when background work woke it. `⇠ name:` is a prompt
-another agent sent. A line marks each day and each `/clear`.
+another agent sent. The turn under the cursor has a background of its own, as in the sidebar. A line
+marks each day and each `/clear`.
 
 | key | in the list | in a turn |
 |---|---|---|
@@ -81,13 +82,20 @@ another agent sent. A line marks each day and each `/clear`.
 | `n` / `p` | | next / previous prompt |
 | `/` | find in prompts and answers, back to the session's beginning; Esc clears it | |
 | `t` | | each tool as a line, or a run of them as one |
+| `o` | open the turn's pictures | the same |
 | `y` | copy the prompt | copy the answer |
 | `?` | all keys, and what the signs mean | the same |
 | `Esc` / `q` | close | back to the list |
 
+A turn in which the agent sent you pictures says how many at its right end. `o` opens them all
+together, in Preview on a Mac (elsewhere in the desktop's own viewer), from a host too. They are
+copies, a very large one made smaller, so nothing you do there reaches the agent's files. A picture whose
+file was removed or changed since is left out, and the last line says so. The copies go the next
+time you press `o` a day or more later.
+
 It is read from the agent's own session file, on the machine the agent runs on, so a host needs a
 flok that knows `flok log` and full mode. Claude Code's sessions are the ones flok can read; for
-another agent the log says so. Nothing is typed into the agent and nothing is kept elsewhere: a
+another agent the log says so. Nothing is typed into the agent and nothing of the log is kept elsewhere: a
 session whose file Claude Code has removed is gone from the log too. A `/clear` made before this
 version is where the log begins.
 

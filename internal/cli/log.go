@@ -148,7 +148,7 @@ func runLog(cfg config.Config, args []string) int {
 	if ref.Host != "" {
 		every = 3 * time.Second
 	}
-	m := ui.NewLog(ui.NewTheme(launcher.ActivePalette(cfg)), ui.LogDeps{Name: logName(snap, ref), Every: every, Read: read, Copy: copyText, Now: time.Now})
+	m := ui.NewLog(ui.NewTheme(launcher.ActivePalette(cfg)), ui.LogDeps{Name: logName(snap, ref), Every: every, Read: read, Copy: copyText, Show: showPictures, Now: time.Now})
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return report(err)
 }

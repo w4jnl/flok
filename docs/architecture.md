@@ -125,7 +125,9 @@ One binary, several roles selected by subcommand (`internal/cli/root.go`):
   The view asks every second with the last answer's tag (size and state; 3 s on a host) and a host
   is asked `flok log --json` over its shared ssh connection: read there, drawn here. `--open` puts
   it in an outer `display-popup` exactly over the work pane. An open turn is shown as running only
-  while the agent's record says so. m12 covers it. The phone asks the same (`GET /api/log`, a `log`
+  while the agent's record says so. `o` asks for the turn and then each of its pictures (the query the
+  phone uses, `Item` and `Index`) and hands copies to the viewer (`internal/cli/pictures.go`; the file's
+  extension comes from its data, never from the name a host sent). m12 covers it. The phone asks the same (`GET /api/log`, a `log`
   frame each way, `wire.FeatureLog`): the sidebar reads off its loop (`ui/link.go` `logCmd`) with
   the CLI's `sessionlog.ReaderFor`, and the relay hands `log_page` on as raw JSON, so a new field
   needs no new relay. m11 covers it, for a local and a beta pane.

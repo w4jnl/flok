@@ -109,6 +109,9 @@ func TestReadAcrossClears(t *testing.T) {
 	if img := read(Query{Item: "pic1"}).Image; img == nil || img.Mime != "image/png" {
 		t.Errorf("a sent picture: %+v", img)
 	}
+	if ts := read(Query{}).Page.Turns; ts[2].Images != 1 || ts[1].Images != 0 {
+		t.Errorf("the turn that sent it says so: %+v", ts)
+	}
 	for _, q := range []Query{{Item: "pic1", Index: 1}, {Item: "s1-0"}, {Item: pic}} {
 		q.Pane = "%1"
 		if _, err := Read(ctx, st, q); !errors.Is(err, feed.ErrImageGone) {

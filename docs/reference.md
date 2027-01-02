@@ -240,6 +240,7 @@ brand = "#12999D"
 | `~/.local/state/flok/events.log` | every hook event with the resulting state, every command from the phone, and a host's session record nt refused (JSON lines) |
 | `~/.local/state/flok/sessions/` | one journal per agent session, what its report in nt is made of; ended ones go after 14 days |
 | `~/.local/state/flok/cleared/` | per session begun with a `/clear`, the one before it, so that `flok log` goes on across it; swept when that session's file is gone |
+| `~/.local/state/flok/pictures/` | copies of the pictures opened with `o` in the session log, for the viewer; swept at a later `o` when older than a day |
 | `~/.local/state/flok/notes-importer.json` | on a served host: the flok that imports its session reports, and when it was last seen |
 | `~/.local/state/flok/hosts/<name>/notes-cursor` | the newest record imported from that host; the host resends what changed after it |
 | `~/.local/state/flok/runtime.json` | the running outer session: panes, sockets, client tty, terminal app |
