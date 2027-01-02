@@ -114,6 +114,9 @@ final class ScreensTests: XCTestCase {
         app.buttons["Hide the keys"].tap()
         let field = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Reply' AND elementType IN {49, 52}")).firstMatch
         field.tap()
+        XCTAssertTrue(app.buttons["Write on the full screen"].waitForExistence(timeout: 3), "no way to a new line while typing")
+        sleep(1)
+        shot("reply-typing")
         field.typeText("please look at the invoices of last month once more, ")
         field.typeText("compare them with what the bank says, and write down every one that differs by more than a euro; ")
         field.typeText("then tell me which of them we have to send again and to whom, before changing anything. ")

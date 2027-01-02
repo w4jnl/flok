@@ -89,9 +89,6 @@ enum SendCheck: Equatable, Sendable {
 }
 
 enum Composer {
-    /// Long enough for the full-screen editor to be worth offering.
-    static func isLong(_ text: String) -> Bool { text.count > 120 || text.filter { $0 == "\n" }.count >= 2 }
-
     /// The field says Enter sends it, but a field that grows takes Return as a new line: the text
     /// without it when exactly that was typed, nil for any other change (a paste keeps its lines).
     static func returned(old: String, new: String) -> String? {

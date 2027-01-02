@@ -216,11 +216,6 @@ struct PresenceTests {
         #expect(shown(Made.agent("", state: "idle"), true) && !shown(Made.agent(#","reason":"plan""#, state: "blocked"), false), "the user's button wins")
     }
 
-    @Test func theEditorIsOfferedForLongText() {
-        #expect(!Composer.isLong("") && !Composer.isLong("yes, go ahead") && !Composer.isLong("one\ntwo"))
-        #expect(Composer.isLong("one\ntwo\nthree") && Composer.isLong(String(repeating: "word ", count: 30)))
-    }
-
     @Test func theLogOpensOnlyWhereThereIsOne() {
         func pick(log: Bool, _ visit: AgentPane?, _ kept: AgentPane?) -> AgentPane {
             PaneChooser.pick(hasFeed: true, hasLog: log, thisVisit: visit, askedAtOpen: false, remembered: kept, openOnScreen: false)

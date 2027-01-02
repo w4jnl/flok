@@ -113,8 +113,8 @@ plain mode: `send-keys` over ssh, the files streamed into `~/.local/state/flok/a
   the Mac refuses it. Words sent to such an agent are asked about first, since the Enter after
   them would approve. What could not be sent stays in the field with the reason, one draft per
   agent, and *Not connected · last update 14:02* says when the picture is old.
-  Below it a reply field, which grows to ten lines; a longer text has a button in the field's
-  corner that opens it on the whole screen, where Return is a new line. While the agent works and
+  Below it a reply field, which grows to ten lines. Return sends; the button in the field's
+  corner, there while you write, opens the text on the whole screen, where Return is a new line. While the agent works and
   nothing is written, the send button is **Stop** (Esc, asked about first). **Keys** opens a row
   of raw keys (`1 2 3 y n ↵ esc ↑ ↓`; Ctrl-C is in the ⋯ menu); it opens by itself when the agent waits
   on something the app has no buttons for, such as a menu of its own. When Claude Code asks with its question form (tabs, numbered

@@ -268,7 +268,7 @@ struct AgentView: View {
                 .padding(.horizontal, 10).padding(.vertical, 8)
                 .frame(minHeight: SpringyButton.target)
                 .accessibilityLabel("Reply")
-            if Composer.isLong(draft.text), !voice.listening {
+            if typing || !draft.text.isEmpty, !voice.listening { // from the first word: only there is Return a new line
                 BounceButton { typing = false; writing = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").font(.footnote.weight(.semibold)) }
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .accessibilityLabel("Write on the full screen")
